@@ -1,16 +1,20 @@
 # BreakingPINN
 
-Physics-informed reconstruction of surf-zone crest kinematics from lidar, to test the
-breaking-inception threshold **B = u_c / C ≈ 0.85** in a natural surf zone.
+Can a physics-informed neural network predict which waves will break? This project reconstructs the
+crest kinematics of individual waves from surface observations and tests whether the breaking criterion
+**B = u_c / C ≈ 0.85** can tell breaking from non-breaking waves. It uses three kinds of data: field lidar,
+a synthetic twin with known B, and phase-resolving model output.
 
 For each wave, a potential-flow physics-informed neural network (PINN) reconstructs the free surface
-η(x, t) and the velocity potential φ(x, z, t) along a cross-shore lidar transect. It uses the measured
-surface profiles and the measured bed. The fluid velocity at the crest, u_c, and the crest speed, C,
-then give B(t) up to the observed onset of breaking. The field data are the Duck, NC 2016 lidar and
-infrared observations of Carini et al. (shared under CC BY,
+η(x, t) and the velocity potential φ(x, z, t) along a cross-shore line, from the measured surface and bed.
+The fluid velocity at the crest, u_c, and the crest speed, C, then give B(t) up to breaking. The field
+data are the Duck, NC 2016 lidar and infrared observations of Carini et al. (CC BY,
 [hdl.handle.net/1773/46586](http://hdl.handle.net/1773/46586)).
 
-Work in progress, part of a journal paper in preparation (M. Nouri, University of Delaware).
+**Status.** On the field data from a single lidar line, B did not separate 165 breakers from 165 steep
+non-breaking waves (ROC area 0.46). The reconstruction compresses B near the threshold, and what it resolves
+is wave steepness. The synthetic twin and model data parts, which locate where the signal is lost, are in
+progress. Work in progress, part of a journal paper in preparation (M. Nouri, University of Delaware).
 
 ## Method in brief
 
