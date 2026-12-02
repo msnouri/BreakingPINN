@@ -102,6 +102,10 @@ def main():
     ap.add_argument('--summary-only', action='store_true')
     ap.add_argument('--jobs', type=int, default=1, help='waves trained at the same time on the GPU')
     ap.add_argument('--timeout', type=float, default=3600, help='kill a wave that runs longer than this (s)')
+    ap.add_argument('--retries', type=int, default=2,
+                    help='retry a wave that crashes within a minute (a GPU driver fault), after a pause')
+    ap.add_argument('--stop-after', type=int, default=5,
+                    help='stop the batch after this many waves in a row fail, instead of running through the list')
     ap.add_argument('--match-lengths', default=None, metavar='BREAKER_DIR',
                     help='for controls: train each on its last N scans only, with N drawn (fixed seed) from the record '
                          'lengths up to onset of the breakers whose results are in BREAKER_DIR')
@@ -132,19 +136,31 @@ def main():
     print(f'{len(ids)} waves in the set, {len(ids) - len(todo)} already done, {len(todo)} to run -> {outdir}')
     tic = time.time()
     done = [0]
+    fails = [0]
 
     def one(wid):
         cmd = [sys.executable, os.path.join(HERE, 'run_field_wave.py'), a.export, '--id', str(wid),
                '--outdir', outdir] + extra
         if wid in ranges:
             cmd += ['--scan-range', str(ranges[wid][0]), str(ranges[wid][1])]
-        t0 = time.time()
-        with open(os.path.join(outdir, 'logs', f'{wid}.log'), 'w') as log:
-            try:
-                rc = subprocess.call(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=a.timeout)
-            except subprocess.TimeoutExpired:
-                rc = 'timeout'
-        dt = time.time() - t0
+        if fails[0] >= a.stop_after:
+            return
+        for attempt in range(a.retries + 1):
+            t0 = time.time()
+            with open(os.path.join(outdir, 'logs', f'{wid}.log'), 'w') as log:
+                try:
+                    rc = subprocess.call(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=a.timeout)
+                except subprocess.TimeoutExpired:
+                    rc = 'timeout'
+            dt = time.time() - t0
+            if rc == 0 or rc == 'timeout' or dt > 60 or attempt == a.retries:
+                break
+            print(f'  wave {wid}: crashed after {dt:.0f} s (exit {rc}), retrying in 30 s', flush=True)
+            time.sleep(30)
+        fails[0] = 0 if rc == 0 else fails[0] + 1
+        if fails[0] == a.stop_after:
+            print(f'{a.stop_after} waves in a row failed: stopping. Check sudo dmesg | tail -30; '
+                  f'the finished waves are kept and a rerun resumes from here.', flush=True)
         done[0] += 1
         n = done[0]
         eta_h = (time.time() - tic) / n * (len(todo) - n) / 3600
