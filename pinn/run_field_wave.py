@@ -55,6 +55,8 @@ def main():
     ap.add_argument('--scan-range', type=int, nargs=2, default=None, metavar=('FIRST', 'LAST'),
                     help='use only scans FIRST..LAST (1-based, inclusive) for training and B; for non-breaking waves, '
                          'to match the record lengths of the breakers')
+    ap.add_argument('--raw-dir', default=None,
+                    help='folder of <id>_raw.npz from raw_match.py: train on the raw lidar returns, not the gridded surface')
     a = ap.parse_args()
 
     waves, meta = load(a.export, retained_only=False)
@@ -79,6 +81,11 @@ def main():
         keep &= ~w['gapFill']
     X, T = np.meshgrid(w['x'], w['t'], indexing='ij')
     x_obs, t_obs, e_obs = X[keep], T[keep], eta[keep]
+    if a.raw_dir:
+        r = np.load(os.path.join(a.raw_dir, f'{wid}_raw.npz'))
+        sel = (r['scan'] >= first) & (r['scan'] < last_fit)
+        x_obs, t_obs, e_obs = r['x'][sel], r['t'][sel], r['eta'][sel]
+        print(f"raw lidar returns: {x_obs.size} points in scans {first + 1}-{last_fit}")
     print(f"wave {wid} ({w['typeName']}, {w['day']}): {last_fit} scans fitted of {nt}, B evaluated on {last}, onset at scan "
           f"{w['onset']:.0f}; {x_obs.size} surface points ({keep.sum() / max(np.isfinite(eta[:, :last_fit]).sum(), 1):.2f} "
           f"of the finite points kept); depth {np.nanmin(w['hMSL']):.2f}-{np.nanmax(w['hMSL']):.2f} m")
