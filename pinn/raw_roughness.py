@@ -30,6 +30,7 @@ from carini_pinn_load import load  # noqa: E402
 HALF_WIDTH = 2.0      # m
 BIN = 0.10            # m, running-median bin
 LAST = 3              # scans
+MAXLAG = 8            # scans back from onset in the lead-time table
 
 
 def auc(y, s):
@@ -113,6 +114,23 @@ def main():
             row['grid_rms_crest' + suf] = rms(cat(g_cr))
             row['local_rms' + suf] = rms(cat(l_all))
             row['local_rms_crest' + suf] = rms(cat(l_cr))
+        for lag in range(1, MAXLAG + 1):          # lag 1 = the scan just before onset (last scan for controls)
+            j = n_pre - lag
+            lc = gc = np.nan
+            xcj = np.nan
+            if j >= 0:
+                m = S == j
+                xcj = w['xc'][j]
+                if m.sum() >= 10 and np.isfinite(xcj):
+                    x, e, res = X[m], E[m], R[m]
+                    o = np.argsort(x)
+                    x, e, res = x[o], e[o], res[o]
+                    c = np.abs(x - xcj) <= HALF_WIDTH
+                    lc = rms(local_dev(x[c], e[c]))
+                    gc = rms(res[c & np.isfinite(res)])
+            row[f'lag{lag}_local_crest'] = lc
+            row[f'lag{lag}_grid_crest'] = gc
+            row[f'lag{lag}_xc'] = float(xcj)
         ok = np.isfinite(w['hMSL'])
         h = np.interp(w['xc'], w['x'][ok], w['hMSL'][ok], left=np.nan, right=np.nan)
         H = np.asarray(w['H'], float).ravel()
@@ -121,6 +139,7 @@ def main():
         row['h_last'] = float(np.nanmean(h[last]))
         row['gamma_last'] = float(np.nanmean((H / h)[last]))
         row['T'] = float(w.get('T', np.nan))
+        row['xc_last'] = float(np.nanmean(w['xc'][last]))
         rows.append(row)
 
     out = a.out or os.path.join(a.rawdir, 'raw_roughness.csv')
@@ -132,7 +151,7 @@ def main():
     y = np.array([r['breaker'] for r in rows])
     print(f'{len(rows)} waves ({y.sum()} breakers, {(1 - y).sum()} controls); scans before onset only')
     print(f"{'measure':22s} {'AUC':>6s} {'median brk':>11s} {'median ctl':>11s}")
-    for k in [c for c in rows[0] if 'rms' in c]:
+    for k in [c for c in rows[0] if 'rms' in c and not c.startswith('lag')]:
         v = np.array([r[k] for r in rows], float)
         print(f'{k:22s} {auc(y, v):6.3f} {np.nanmedian(v[y == 1]) * 1000:9.1f}mm {np.nanmedian(v[y == 0]) * 1000:9.1f}mm')
     # does roughness add anything beyond steepness?
@@ -155,14 +174,38 @@ def main():
     print(f'\nwith steepness accounted for ({len(pairs)} breaker-control pairs matched within 0.05 in H/h, '
           f'median H/h {np.nanmedian(g[mi]):.2f}):')
     print(f"{'measure':22s} {'AUC resid':>10s} {'AUC matched':>12s}")
-    A = np.column_stack([np.ones_like(g), g, Hl])
-    for k in [c for c in rows[0] if 'rms' in c]:
+    xl = np.array([r['xc_last'] for r in rows], float)
+    print(f"{'crest x at last scans':22s} AUC {auc(y, xl):.3f}  median brk {np.nanmedian(xl[y == 1]):.1f} m, "
+          f"ctl {np.nanmedian(xl[y == 0]):.1f} m")
+    A = np.column_stack([np.ones_like(g), g, Hl, xl])
+    for k in [c for c in rows[0] if 'rms' in c and not c.startswith('lag')]:
         v = np.log(np.array([r[k] for r in rows], float))
         okk = np.isfinite(v) & np.isfinite(g) & np.isfinite(Hl)
         coef, *_ = np.linalg.lstsq(A[okk], v[okk], rcond=None)
         res = np.full(v.shape, np.nan)
         res[okk] = v[okk] - A[okk] @ coef
         print(f'{k:22s} {auc(y, res):10.3f} {auc(y[mi], v[mi]):12.3f}')
+
+    # lead time: roughness at each scan before onset, steepness- and position-adjusted and in the matched pairs
+    T = np.array([r['T'] for r in rows], float)
+    print(f'\nlead time (lag 1 = scan just before onset; 1 scan = 0.19 s, median T {np.nanmedian(T):.1f} s):')
+    print(f"{'lag':>4s} {'s':>5s} {'n':>4s} {'local crest':>12s} {'adj':>6s} {'matched':>8s} {'grid crest':>11s} {'adj':>6s} {'matched':>8s}")
+    for lag in range(1, MAXLAG + 1):
+        line = f'{lag:4d} {lag * 0.193:5.2f}'
+        xg_ = np.array([r[f'lag{lag}_xc'] for r in rows], float)
+        n = 0
+        for key in ('local_crest', 'grid_crest'):
+            v = np.log(np.array([r[f'lag{lag}_{key}'] for r in rows], float))
+            A2 = np.column_stack([np.ones_like(g), g, Hl, xg_])
+            okk = np.isfinite(v) & np.isfinite(A2).all(1)
+            n = okk.sum()
+            res = np.full(v.shape, np.nan)
+            if okk.sum() > 10:
+                coef, *_ = np.linalg.lstsq(A2[okk], v[okk], rcond=None)
+                res[okk] = v[okk] - A2[okk] @ coef
+            line += f' {auc(y, v):12.3f} {auc(y, res):6.3f} {auc(y[mi], v[mi]):8.3f}' if key == 'local_crest' \
+                else f' {auc(y, v):11.3f} {auc(y, res):6.3f} {auc(y[mi], v[mi]):8.3f}'
+        print(line[:10] + f' {n:4d}' + line[10:])
     print(f'written {out}')
 
 
