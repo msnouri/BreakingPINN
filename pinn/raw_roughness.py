@@ -113,6 +113,14 @@ def main():
             row['grid_rms_crest' + suf] = rms(cat(g_cr))
             row['local_rms' + suf] = rms(cat(l_all))
             row['local_rms_crest' + suf] = rms(cat(l_cr))
+        ok = np.isfinite(w['hMSL'])
+        h = np.interp(w['xc'], w['x'][ok], w['hMSL'][ok], left=np.nan, right=np.nan)
+        H = np.asarray(w['H'], float).ravel()
+        last = list(sets['_last'])
+        row['H_last'] = float(np.nanmean(H[last]))
+        row['h_last'] = float(np.nanmean(h[last]))
+        row['gamma_last'] = float(np.nanmean((H / h)[last]))
+        row['T'] = float(w.get('T', np.nan))
         rows.append(row)
 
     out = a.out or os.path.join(a.rawdir, 'raw_roughness.csv')
@@ -127,6 +135,34 @@ def main():
     for k in [c for c in rows[0] if 'rms' in c]:
         v = np.array([r[k] for r in rows], float)
         print(f'{k:22s} {auc(y, v):6.3f} {np.nanmedian(v[y == 1]) * 1000:9.1f}mm {np.nanmedian(v[y == 0]) * 1000:9.1f}mm')
+    # does roughness add anything beyond steepness?
+    g = np.array([r['gamma_last'] for r in rows], float)
+    Hl = np.array([r['H_last'] for r in rows], float)
+    print(f"\n{'gamma_last (H/h)':22s} {auc(y, g):6.3f} {np.nanmedian(g[y == 1]):11.2f} {np.nanmedian(g[y == 0]):11.2f}")
+    print(f"{'H_last (m)':22s} {auc(y, Hl):6.3f} {np.nanmedian(Hl[y == 1]):11.2f} {np.nanmedian(Hl[y == 0]):11.2f}")
+    # 1) roughness with the part explained by H/h and H removed (linear fit on log roughness, all waves)
+    # 2) breakers matched one-to-one to the control nearest in H/h (no reuse)
+    ib, ic = np.flatnonzero(y == 1), list(np.flatnonzero(y == 0))
+    pairs = []
+    for i in ib[np.argsort(g[ib])]:
+        if not ic or not np.isfinite(g[i]):
+            continue
+        j = min(ic, key=lambda k: abs(g[k] - g[i]) if np.isfinite(g[k]) else np.inf)
+        if abs(g[j] - g[i]) <= 0.05:
+            pairs.append((i, j))
+            ic.remove(j)
+    mi = np.array([k for p in pairs for k in p], dtype=int)
+    print(f'\nwith steepness accounted for ({len(pairs)} breaker-control pairs matched within 0.05 in H/h, '
+          f'median H/h {np.nanmedian(g[mi]):.2f}):')
+    print(f"{'measure':22s} {'AUC resid':>10s} {'AUC matched':>12s}")
+    A = np.column_stack([np.ones_like(g), g, Hl])
+    for k in [c for c in rows[0] if 'rms' in c]:
+        v = np.log(np.array([r[k] for r in rows], float))
+        okk = np.isfinite(v) & np.isfinite(g) & np.isfinite(Hl)
+        coef, *_ = np.linalg.lstsq(A[okk], v[okk], rcond=None)
+        res = np.full(v.shape, np.nan)
+        res[okk] = v[okk] - A[okk] @ coef
+        print(f'{k:22s} {auc(y, res):10.3f} {auc(y[mi], v[mi]):12.3f}')
     print(f'written {out}')
 
 
