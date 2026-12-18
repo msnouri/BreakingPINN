@@ -101,6 +101,11 @@ repository.
 
 ## Status and limitations
 
+- Until 18 Dec 2026, `run_field_wave.py` left the lidar surface in its own datum (NAVD88), while the
+  depth of the dataset is measured from the mean water level of each 5-min record. The bed was
+  therefore 0.2–0.7 m too low in every field reconstruction. That level is now subtracted from the
+  surface (`--swl record`, the default). `--swl none` reproduces the earlier runs, and
+  `compare_runs.py` compares two sets of results wave by wave.
 - The field results are preliminary. Measured along the transect, B peaks about 0.15–0.2 T before the
   visible onset, below 0.85, in the first waves analysed. The correction for wave obliquity
   (B_transect = B cos²θ) is not yet applied.

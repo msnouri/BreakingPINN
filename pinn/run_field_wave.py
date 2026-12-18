@@ -4,9 +4,14 @@
     python run_field_wave.py carini_pinn_input.mat --best plunging     # longest record before onset
 
 Training data: the measured surface (gap fills dropped when carini_pinn_mask.mat is present) from
-the first scan to the onset scan (non-breaking waves: the whole track). Bed: z = -hMSL(x), in the
-datum of the surface. Output: B(t) = u / C at the reconstructed crest for every scan, written to
-<id>_pinn.json, and a figure <id>_pinn.png if matplotlib is available.
+the first scan to the onset scan (non-breaking waves: the whole track). Elevations are measured from
+the mean water level of the 5-min record: that level (--swl) is subtracted from the lidar surface,
+which is stored in NAVD88, and the bed is then at z = -hMSL(x). Output: B(t) = u / C at the
+reconstructed crest for every scan, written to <id>_pinn.json, and a figure <id>_pinn.png if
+matplotlib is available.
+
+Runs made before 18 Dec 2026 did not subtract the level, which put the bed 0.2-0.7 m too low;
+--swl none reproduces them.
 """
 import argparse
 import json
@@ -17,7 +22,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pinn_potential as pp                                              # noqa: E402
-from carini_pinn_load import load, training_points, scans_before_onset   # noqa: E402
+from carini_pinn_load import load, still_water_level, training_points, scans_before_onset   # noqa: E402,F401
 
 
 def pick(waves, wave_id=None, best=None):
@@ -57,6 +62,10 @@ def main():
                          'to match the record lengths of the breakers')
     ap.add_argument('--raw-dir', default=None,
                     help='folder of <id>_raw.npz from raw_match.py: train on the raw lidar returns, not the gridded surface')
+    ap.add_argument('--swl', default='record', choices=['record', 'lidar', 'tide', 'none'],
+                    help='mean water level subtracted from the lidar surface so that the bed is at -hMSL: the level of '
+                         'the record (zMSLcat, which hMSL is measured from), the lidar mean level, the tide gauge, or '
+                         'none (the runs before 18 Dec 2026, with the bed too low by that level)')
     a = ap.parse_args()
 
     waves, meta = load(a.export, retained_only=False)
@@ -75,7 +84,8 @@ def main():
         last_fit = min(last_fit, a.scan_range[1])
     cols = np.zeros(nt, bool)
     cols[first:last_fit] = True
-    eta = w['eta']
+    swl, swl_src = still_water_level(w, a.swl)
+    eta = w['eta'] - swl                         # elevation above the mean water level of the record
     keep = np.isfinite(eta) & cols[np.newaxis, :]
     if not a.keep_gap_fills:
         keep &= ~w['gapFill']
@@ -84,8 +94,12 @@ def main():
     if a.raw_dir:
         r = np.load(os.path.join(a.raw_dir, f'{wid}_raw.npz'))
         sel = (r['scan'] >= first) & (r['scan'] < last_fit)
-        x_obs, t_obs, e_obs = r['x'][sel], r['t'][sel], r['eta'][sel]
+        x_obs, t_obs, e_obs = r['x'][sel], r['t'][sel], r['eta'][sel] - swl
         print(f"raw lidar returns: {x_obs.size} points in scans {first + 1}-{last_fit}")
+    if a.swl == 'none':
+        print('mean water level not subtracted (--swl none): the bed is too low by that level')
+    else:
+        print(f"mean water level {swl:+.2f} m ({swl_src}) subtracted from the surface; bed at -hMSL")
     print(f"wave {wid} ({w['typeName']}, {w['day']}): {last_fit} scans fitted of {nt}, B evaluated on {last}, onset at scan "
           f"{w['onset']:.0f}; {x_obs.size} surface points ({keep.sum() / max(np.isfinite(eta[:, :last_fit]).sum(), 1):.2f} "
           f"of the finite points kept); depth {np.nanmin(w['hMSL']):.2f}-{np.nanmax(w['hMSL']):.2f} m")
@@ -115,6 +129,8 @@ def main():
         'h_onset': float(w['hOnset']), 'T': float(w['T']), 'steps': a.steps,
         'final_losses': model.history[-1, 2:].tolist(), 'final_losses_crest': model.final_crest,
         'good': good.tolist(), 'scans_fitted': last_fit - first, 'c_window': a.c_window,
+        'swl': float(swl), 'swl_source': swl_src,
+        'datum': 'lidar datum, no level removed' if a.swl == 'none' else 'mean water level of the record',
     }
     try:
         sr = model.scan_residuals(t_eval, k['xc'])

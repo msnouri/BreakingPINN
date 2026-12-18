@@ -62,7 +62,8 @@ def cubic_fill(z, measured):
 
 def run(H=1.5, window=0.3, gaps=False, steps=6000, seed=0, d=3.0, L=40.0, noise=0.005, x_start=8.0, verbose=True,
         focus=0.0, x64=False, width=64, sigma_phi=(1.0, 0.0, 0.5), tols=(0.01, 0.01, 0.02, 0.1, 0.01), lbfgs=2000, depth_error=0.0, gap_params=(0.25, 0.12), train_on_fill=False,
-        lbfgs_rounds=1, lbfgs_batch=2.0, sigma_eta_x=3.0, c_window=5, n_fourier=48, rate=5.17, dx=0.05):
+        lbfgs_rounds=1, lbfgs_batch=2.0, sigma_eta_x=3.0, c_window=5, n_fourier=48, rate=5.17, dx=0.05,
+        datum_offset=0.0):
     rng = np.random.default_rng(seed)
     wave = fs.solve(d, H, L, N=n_fourier, steps=60)
     T = L / wave.c
@@ -71,7 +72,9 @@ def run(H=1.5, window=0.3, gaps=False, steps=6000, seed=0, d=3.0, L=40.0, noise=
     t = np.arange(n_scan) / rate
     X, Tt = np.meshgrid(x, t, indexing='ij')
     eta_true = wave.eta(X - x_start, Tt)
-    obs = eta_true + rng.normal(0.0, noise, eta_true.shape)
+    # datum_offset raises the observed surface above the level the depth is measured from, as when the
+    # mean water level is left in field data: the bed given to the PINN is then too low by that offset
+    obs = eta_true + datum_offset + rng.normal(0.0, noise, eta_true.shape)
     meas = np.ones_like(obs, bool)
     if gaps:
         for j in range(n_scan):
@@ -103,25 +106,25 @@ def run(H=1.5, window=0.3, gaps=False, steps=6000, seed=0, d=3.0, L=40.0, noise=
     Xe, Te = np.meshgrid(xe, t, indexing='ij')
     ze = wave.eta(Xe - x_start, Te)
     u_ex, w_ex = wave.velocity(Xe - x_start, ze, Te)
-    u_pi, w_pi = model.velocity(Xe, ze, Te)
+    u_pi, w_pi = model.velocity(Xe, ze + datum_offset, Te)
     inner = (k['xc'] > 2) & (k['xc'] < 38)
     # velocity profile under the crest at mid-window, PINN and exact
     jm = n_scan // 2
     xcm = x_start + wave.c * t[jm]
     zp = np.linspace(-d, float(wave.eta(0, 0)), 25)
     u_ex_p, _ = wave.velocity(np.full(zp.size, xcm - x_start), zp, np.full(zp.size, t[jm]))
-    u_pi_p, _ = model.velocity(np.full(zp.size, xcm), zp, np.full(zp.size, t[jm]))
+    u_pi_p, _ = model.velocity(np.full(zp.size, xcm), zp + datum_offset, np.full(zp.size, t[jm]))
     out = {
-        'H': H, 'd': d, 'L': L, 'T': T, 'window_T': window, 'n_scan': n_scan, 'gaps': bool(gaps), 'focus': focus, 'x64': x64, 'width': width, 'sigma_phi': list(sigma_phi), 'tols': list(tols), 'lbfgs': lbfgs, 'depth_error': depth_error, 'gap_params': list(gap_params), 'train_on_fill': bool(train_on_fill), 'noise': noise, 'rate': rate, 'dx': dx, 'seed': seed, 'steps': steps,
+        'H': H, 'd': d, 'L': L, 'T': T, 'window_T': window, 'n_scan': n_scan, 'gaps': bool(gaps), 'focus': focus, 'x64': x64, 'width': width, 'sigma_phi': list(sigma_phi), 'tols': list(tols), 'lbfgs': lbfgs, 'depth_error': depth_error, 'datum_offset': datum_offset, 'gap_params': list(gap_params), 'train_on_fill': bool(train_on_fill), 'noise': noise, 'rate': rate, 'dx': dx, 'seed': seed, 'steps': steps,
         'measured_share': float(meas.mean()), 'steps': steps, 'train_s': train_s,
         'c_exact': wave.c, 'u_crest_exact': wave.u_crest, 'B_exact': wave.B,
         'crest_eta_exact': float(wave.eta(0, 0)),
         'C_pinn_median': float(np.nanmedian(k['C'][inner])), 'u_crest_pinn_median': float(np.nanmedian(k['u'][inner])),
         'B_pinn_median': float(np.nanmedian(k['B'][inner])), 'B_pinn_all': k['B'].tolist(),
-        'eta_crest_pinn_median': float(np.nanmedian(k['eta_c'][inner])),
+        'eta_crest_pinn_median': float(np.nanmedian(k['eta_c'][inner])) - datum_offset,
         'surface_u_rms_over_c': float(np.sqrt(np.mean((u_pi - u_ex) ** 2)) / wave.c),
         'surface_w_rms_over_c': float(np.sqrt(np.mean((w_pi - w_ex) ** 2)) / wave.c),
-        'eta_rms': float(np.sqrt(np.mean((model.eta(Xe, Te) - ze) ** 2))),
+        'eta_rms': float(np.sqrt(np.mean((model.eta(Xe, Te) - datum_offset - ze) ** 2))),
         'profile_z': zp.tolist(), 'profile_u_exact': u_ex_p.tolist(), 'profile_u_pinn': u_pi_p.tolist(),
         'final_losses': model.history[-1, 2:].tolist(),
         'final_losses_crest': getattr(model, 'final_crest', None),
@@ -150,6 +153,9 @@ if __name__ == '__main__':
                     help='data (m), laplace (1/s), kinematic (m/s), dynamic (m2/s2), bed (m/s)')
     ap.add_argument('--lbfgs', type=int, default=2000)
     ap.add_argument('--depth-error', type=float, default=0.0)
+    ap.add_argument('--datum-offset', type=float, default=0.0,
+                    help='raise the observed surface by this much (m) and keep the depth: the mean water level left '
+                         'in the field surface before 18 Dec 2026, which put the bed too low by that level')
     ap.add_argument('--gap-params', type=float, nargs=2, default=[0.25, 0.12], help='mean patch and gap lengths (m)')
     ap.add_argument('--train-on-fill', type=int, default=0, help='fill the gaps with a cubic and train on all points')
     ap.add_argument('--sigma-eta-x', type=float, default=3.0)
@@ -176,7 +182,7 @@ if __name__ == '__main__':
                            sigma_phi=a.sigma_phi, tols=a.tols, lbfgs=a.lbfgs,
                            depth_error=a.depth_error, gap_params=tuple(a.gap_params),
                            train_on_fill=bool(a.train_on_fill), sigma_eta_x=a.sigma_eta_x,
-                           noise=a.noise, rate=a.rate, dx=a.dx, **extra)
+                           noise=a.noise, rate=a.rate, dx=a.dx, datum_offset=a.datum_offset, **extra)
     print(json.dumps({k: (round(v, 4) if isinstance(v, float) else v) for k, v in res.items()
                       if k not in ('B_pinn_all', 'profile_z', 'profile_u_exact', 'profile_u_pinn')}, indent=1))
     print('u under the crest (z, exact, PINN):')

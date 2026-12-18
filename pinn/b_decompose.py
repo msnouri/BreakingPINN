@@ -6,7 +6,9 @@ velocity under the crest is fixed by the surface alone:
 
     U_c / C = eta_c / (h + eta_c)        (B_cont)
 
-with eta_c the crest elevation above the mean level and h the depth below it. B_cont depends only
+with eta_c the crest elevation above the mean water level of the record and h the depth below it
+(hMSL). Runs made before 18 Dec 2026 stored eta_c in the lidar datum (NAVD88); the level of the
+record is subtracted from them here. B_cont depends only
 on the shape of the surface, mostly on steepness, and stays far below 0.85 for any realistic crest
 (it would need eta_c = 5.7 h). The rest of B, B - B_cont, is the excess of the surface velocity at
 the crest over the depth average, which depends on how sharp the crest is. If the reconstructed B
@@ -37,7 +39,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from carini_pinn_load import load  # noqa: E402
+from carini_pinn_load import load, still_water_level  # noqa: E402
 from raw_roughness import auc  # noqa: E402
 
 G = 9.81
@@ -48,10 +50,13 @@ def wave_row(r, w):
     """Per-wave measures from one result file r and its wave w in the export."""
     good = np.asarray(r['good'], bool)
     B = np.asarray(r['B'], float)
-    u = np.asarray(r['u_crest'], float)
     C = np.asarray(r['C'], float)
     xc = np.asarray(r['x_crest'], float)
     etac = np.asarray(r['eta_crest'], float)
+    level_removed = str(r.get('datum', '')).startswith('mean water level')
+    swl = float(r['swl']) if level_removed else still_water_level(w)[0]
+    if not level_removed:               # surface left in the lidar datum: measure the crest from the mean level
+        etac = etac - swl
     n = B.size
     ctr = np.full(n, np.nan)
     ctr[:min(n, len(r.get('C_tracked', [])))] = np.asarray(r.get('C_tracked', []), float)[:n]
@@ -63,12 +68,13 @@ def wave_row(r, w):
     h = np.interp(xc, w['x'][ok], w['hMSL'][ok], left=np.nan, right=np.nan)
 
     with np.errstate(invalid='ignore', divide='ignore'):
+        ua = B * C                      # fluid velocity at the crest along the direction of propagation
         b_cont = etac / (h + etac)
         c_booij = np.sqrt(G * (h + H / 2))
         c_lin = np.sqrt(G * h)
-        b_booij = u / c_booij
-        b_lin = u / c_lin
-        b_tr = u / ctr
+        b_booij = ua / c_booij
+        b_lin = ua / c_lin
+        b_tr = ua / ctr
 
     m = good & np.isfinite(B)
     if not m.any():
@@ -84,9 +90,10 @@ def wave_row(r, w):
     qc = bool(fc[2] < 5 and fc[1] < 10 and 3 < c_at < 9)
     return {
         'id': r['id'], 'type': r['type'], 'breaker': int(r['type'] in BREAKERS), 'qc': int(qc),
+        'swl': swl, 'level_removed_in_fit': int(level_removed),
         'scan_B_max': int(scans[im] + 1),
         'h': h[im], 'H': H[im], 'gamma': H[im] / h[im] if h[im] > 0 else np.nan,
-        'eta_c': etac[im], 'u_c': u[im], 'C': C[im], 'C_booij': c_booij[im], 'C_tracked': ctr[im],
+        'eta_c': etac[im], 'u_c': ua[im], 'C': C[im], 'C_booij': c_booij[im], 'C_tracked': ctr[im],
         'B_max': B[im],
         'B_max_booij': mx(b_booij), 'B_max_lin': mx(b_lin), 'B_max_tracked': mx(b_tr),
         'B_cont_at_Bmax': b_cont[im], 'B_excess_at_Bmax': B[im] - b_cont[im],
@@ -130,6 +137,11 @@ def main():
     y = np.array([r['breaker'] for r in use])
     print(f"{len(rows)} reconstructions read, {len(use)} used "
           f"({y.sum()} breakers, {(1 - y).sum()} non-breaking){'' if a.no_qc else ' after the quality check'}")
+    fixed = sum(r['level_removed_in_fit'] for r in rows)
+    print(f"mean water level of the record: median {np.median([r['swl'] for r in rows]):.2f} m; removed before the fit in "
+          f"{fixed} runs, bed too low by that level in the other {len(rows) - fixed}")
+    if 0 < fixed < len(rows):
+        print('WARNING: the folders mix runs with and without the level removed; compare them with compare_runs.py')
 
     def col(k):
         return np.array([r[k] for r in use], float)

@@ -7,7 +7,9 @@
 %   2. Rebuilds, for every exported wave, the free surface on the fixed FRF grid. The
 %      profiles are stored relative to the crest and to the preceding trough, so
 %      x = xprofilesCat + xcat and eta = zprofilesCat + ztrprecat, in the datum of the
-%      tracked crests.
+%      tracked crests. That is the lidar datum (NAVD88): the mean water level of a record
+%      is at zMSLcat, not at zero, while hMSLcat is the depth below that mean level. The
+%      bed is therefore at zMSLcat - hMSLcat in the datum of eta (see swlRecord below).
 %   3. Flags stretches of the gridded profiles that are straight lines over at least
 %      opts.gapRunMin: linear interpolation across gaps in the lidar returns.
 %   4. Collects still-water levels for every wave: tide gauge and lidar (WaveCond), the
@@ -232,8 +234,10 @@ meta.units    = ['x, dx, eta, hMSL, xc, zc, H, ztr, hOnset, xOnset, swl*, etaMea
     '(t from the first scan, tEpoch0 in s since 1970-01-01 UTC); C, COnset in m/s'];
 meta.arrays   = 'eta and gapFill are nX-by-nT: one row per grid point x, one column per scan t';
 meta.eta      = ['free surface on the fixed FRF grid x, in the datum of the tracked crests ', ...
-    '(zprofilesCat + ztrprecat); NaN where the profile has no data'];
-meta.hMSL     = 'water depth below mean sea level along x (hMSLcat)';
+    '(zprofilesCat + ztrprecat; the lidar datum, NAVD88, where the mean water level of the record ', ...
+    'is swlRecord); NaN where the profile has no data'];
+meta.hMSL     = ['water depth along x below the mean water level of the record (hMSLcat); ', ...
+    'the bed is at swlRecord - hMSL in the datum of eta'];
 meta.gapFill  = sprintf(['true where the gridded profile is a straight line over at least %.2f m, ', ...
     'probably interpolated across a gap in the lidar returns'], opts.gapRunMin);
 meta.onset    = 'first scan labelled spilling (2) or plunging (3) in manTypecat; NaN for non-breaking waves';
@@ -268,7 +272,7 @@ for c = [2 3 0]
     fprintf('  %-12s share of points within %.0f m of the crest%s flagged as gap fills: median %.3f, 90th pct %.3f\n', ...
         typeName(c), opts.crestWindow, ternary(c > 0, ' before onset', ''), q(1), q(2));
 end
-fprintf('Still-water level (m above MSL), medians over the exported waves:\n');
+fprintf('Mean water level (m, in the datum of eta), medians over the exported waves:\n');
 fprintf('  tide gauge %.2f, lidar %.2f, record (zMSLcat) %.2f, mean of the gridded surface %.2f\n', ...
     medf([waves.swlTide]), medf([waves.swlLidar]), medf([waves.swlRecord]), medf([waves.etaMean]));
 fprintf('  differences from the tide gauge: lidar %.2f, record %.2f, surface mean %.2f\n', ...
