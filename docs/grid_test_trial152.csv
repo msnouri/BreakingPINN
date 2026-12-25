@@ -1,4 +1,0 @@
-label,dx,starts,height_over_dx,dx_over_depth,B_onset,B_onset_p25,B_onset_p75,B_bar_onset,B_alpha_onset,depth_onset,height_onset,gamma_onset
-"trial 152, DX 1.305 m",1.3051,16,0.422,1.244,0.457,0.368,0.511,0.445,0.445,1.049,0.55,0.556
-"trial 152, DX 0.653 m",0.6526,119,1.976,0.343,0.646,0.591,0.687,0.352,0.33,1.905,1.289,0.665
-"trial 152, DX 0.326 m",0.3263,150,4.0,0.171,0.772,0.598,0.86,0.363,0.335,1.906,1.305,0.716

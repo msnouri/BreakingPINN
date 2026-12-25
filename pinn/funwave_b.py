@@ -9,6 +9,13 @@ flux and velocity is then inverted for u_alpha, the velocity at z_alpha = -0.531
 the quadratic profile of Shi et al. (2012) carries it to the free surface. Crests are followed in
 time for their speed C, and B is the surface velocity at the crest over C.
 
+That profile is not reliable on steep crests, so the table of waves holds a second value, B_pot: the
+velocity at the crest of the irrotational flow with the same surface and the same flux
+(crest_potential.py, which must be in the same folder), at the largest B, at the start of the
+model's breaking and 0.5, 1 and 2 s before it. On exact steady waves it returns B within 0.001 when
+the surface is known everywhere, and reads low when the grid does not resolve the crest (0.80 for
+0.85 with a grid of a sixth of the depth).
+
 Checked against repeats of trials exp2/tri_00152 and exp2/tri_00256 run with velocity output (see
 docs/funwave_b.md): B at the crests is within 0.002 rms (moderate waves) and 0.013 rms (very
 energetic waves) of B from the model's own velocity.
@@ -36,6 +43,7 @@ BETA_REF = -0.531          # z_alpha = BETA_REF h + BETA1 eta   (FUNWAVE-TVD mod
 BETA1 = 1.0 + BETA_REF
 BETA2 = 0.04               # factor on eta in the dispersive part of the flux (init.F: Beta_2 = (1/5)**2)
 SMALLF = 1.0e-6
+LEADS = (0.5, 1.0, 2.0)    # seconds before the start of breaking at which B is kept
 
 # ------------------------------------------------------------------------------------------------
 # FUNWAVE-TVD pieces
@@ -353,11 +361,41 @@ SAMPLE_COLUMNS = ('wave', 't', 'x', 'eta_c', 'depth', 'H', 'C', 'u_bar', 'u_alph
                   'height', 'front_rate', 'nubrk_front', 'dist_dry')
 
 
+class CrestFlow:
+    """Velocity at a crest of the irrotational flow with the surface and the flux of one run (crest_potential.py)."""
+
+    def __init__(self, x, h, eta, P, wet, dx):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import crest_potential
+        self.cp = crest_potential
+        self.x, self.h, self.eta, self.P, self.wet, self.dx = x, h, eta, P, wet, dx
+        self.bed = crest_potential.smooth_depth(x, h, max(1.5, dx))
+        self.solver = crest_potential.Solver(nx=101, ns=12)
+
+    def __call__(self, k, xc):
+        x, dx = self.x, self.dx
+        i = int(np.clip(round((xc - x[0]) / dx), 1, x.size - 2))
+        reach = 4.6 * max(self.h[i] + float(self.eta[k, i]), 0.3) / dx + 6
+        a, b = max(0, int(i - reach)), min(x.size, int(i + reach) + 1)
+        dry = np.nonzero(~self.wet[k, i:b])[0]
+        b = i + int(dry[0]) if dry.size else b
+        if b - i < 4 or i - a < 4:
+            return np.nan
+        E = CubicSpline(x[a:b], self.eta[k, a:b].astype('f8'))
+        F = CubicSpline(x[a:b] - 0.5 * dx, self.P[k, a:b])
+        for _ in range(3):                                         # the top of the spline, next to the top of the parabola
+            curv = float(E(xc, 2))
+            if curv < 0:
+                xc = xc + float(np.clip(-E(xc, 1) / curv, -0.25 * dx, 0.25 * dx))
+        return self.cp.crest_velocity(E, F, self.bed, xc, width=4.0, limits=(x[a], x[b - 1] - 0.5 * dx), solver=self.solver)
+
+
 def analyse_run(run, passes=2, hmin=0.3, dry_margin=5, prominence=None, pad=40, min_seconds=3.0, speed_range=(0.5, 1.5),
-                keep_fields=False):
+                keep_fields=False, potential=False):
     """Everything for one run. run is a dict with t, x, depth, eta, mask, nubrk (may be None) and attrs.
     Returns (samples, waves, info, fields): samples has one row per crest and output time, waves one row per
-    followed crest, fields the full arrays when keep_fields is set (else None)."""
+    followed crest, fields the full arrays when keep_fields is set (else None). potential adds B_pot, B with the
+    crest velocity of the irrotational flow, at a few outputs of every wave."""
     a = run['attrs']
     t = np.asarray(run['t'], 'f8')
     x_all = np.asarray(run['x'], 'f8')
@@ -440,6 +478,7 @@ def analyse_run(run, passes=2, hmin=0.3, dry_margin=5, prominence=None, pad=40, 
                 u_bar=ub, u_alpha=ua, u_surf=usf, B=usf / cu, B_alpha=ua / cu, B_bar=ub / cu, height=ec - trough,
                 front_rate=front_rate, nubrk_front=nub_front, dist_dry=dist[k, i].astype('f8'))
 
+    flow = CrestFlow(x, h, eta, P, wet, dx) if potential else None
     for b0, b1 in zip(bounds[:-1], bounds[1:]):
         m = order[b0:b1]
         tw = t[k[m]]
@@ -468,11 +507,20 @@ def analyse_run(run, passes=2, hmin=0.3, dry_margin=5, prominence=None, pad=40, 
                    gamma_max=float(np.nanmax((w['height'] / np.maximum(w['depth'], 0.05))[sel])))
         for name in ('t', 'x', 'depth', 'height', 'C', 'B', 'B_bar', 'B_alpha', 'front_rate', 'eta_c'):
             row[name + '_onset'] = float(w[name][j_on]) if j_on >= 0 else float('nan')
-        for lead in (0.5, 1.0, 2.0):
+        for lead in LEADS:
             v = float('nan')
             if j_on >= 0 and tw[j_on] - lead >= tw[0] and good.sum() > 2:
                 v = float(np.interp(tw[j_on] - lead, tw[good], w['B'][good]))
             row['B_%gs_before' % lead] = v
+        if flow is not None:
+            def b_pot(j):
+                return float(flow(int(k[m[j]]), float(w['x'][j])) / w['C'][j]) if j >= 0 and good[j] else float('nan')
+
+            row['B_pot_at_Bmax'] = b_pot(jb)
+            row['B_pot_onset'] = row['B_pot_at_Bmax'] if jb == j_on else b_pot(j_on)
+            for lead in LEADS:                                       # at the output nearest to that time
+                j = int(np.argmin(np.abs(tw - (tw[j_on] - lead)))) if j_on >= 0 and tw[j_on] - lead >= tw[0] else -1
+                row['B_pot_%gs_before' % lead] = b_pot(j)
         waves.append(row)
     return cols, waves, info, fields
 
@@ -547,7 +595,8 @@ def summarise(waves):
         return float(np.percentile(v, p)) if v.size else float('nan')
 
     row = dict(waves=len(waves), starts=len(brk), born_breaking=sum(w['born_breaking'] for w in waves), never=len(non))
-    for name, key in (('B_start', 'B_onset'), ('Bbar_start', 'B_bar_onset'), ('depth_start', 'depth_onset'), ('B_1s_before', 'B_1s_before')):
+    pot = [('Bpot_start', 'B_pot_onset')] if waves and 'B_pot_onset' in waves[0] else []
+    for name, key in [('B_start', 'B_onset'), ('Bbar_start', 'B_bar_onset'), ('depth_start', 'depth_onset'), ('B_1s_before', 'B_1s_before')] + pot:
         for p in (10, 50, 90):
             row['%s_p%d' % (name, p)] = q(key, brk, p)
     gam = [w['height_onset'] / max(w['depth_onset'], 0.05) for w in brk]
@@ -558,18 +607,20 @@ def summarise(waves):
     row['never_reaching_085'] = int(sum(1 for w in non if w['B_max'] >= 0.85))
     row['roc_Bmax'] = roc_area([w['B_max'] for w in brk], [w['B_max'] for w in non])
     row['roc_B_1s_before'] = roc_area([w['B_1s_before'] for w in brk], [w['B_max'] for w in non])
+    if pot:
+        row['roc_Bpot'] = roc_area([w['B_pot_at_Bmax'] for w in brk], [w['B_pot_at_Bmax'] for w in non])
     return row
 
 
 def process_file(job):
-    path, outdir, passes, keep_samples = job
+    path, outdir, passes, keep_samples, potential = job
     t0 = time.time()
     label = run_label(path)
     try:
         run = read_npz(path) if path.endswith('.npz') else read_nc(path)
         if run is None or run.get('mask') is None:
             return label, None, None, 'no surface in this file (the run did not finish)'
-        cols, waves, info, _ = analyse_run(run, passes=passes)
+        cols, waves, info, _ = analyse_run(run, passes=passes, potential=potential)
         a = run['attrs']
         meta = dict(run=label, Hs=float(a.get('Hs', np.nan)), Tp=float(a.get('PeakPeriod', np.nan)), dx=info['dx'],
                     depth_wk=float(a.get('DEP_WK', np.nan)))
@@ -614,6 +665,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=1, help='runs worked on at the same time')
     ap.add_argument('--passes', type=int, default=2, help='correction passes of the velocity (2 is enough)')
     ap.add_argument('--no-samples', action='store_true', help='write only the table of waves, not the crest-by-crest files')
+    ap.add_argument('--no-potential', action='store_true', help='leave out B_pot, the value from the irrotational flow')
     a = ap.parse_args()
     src = os.path.abspath(a.source)
     outdir = os.path.abspath(a.out)
@@ -631,10 +683,14 @@ def main():
     done = set()
     if os.path.exists(runs_table):
         with open(runs_table) as fh:
-            done = {r['run'] for r in csv.DictReader(fh)}
+            rd = csv.DictReader(fh)
+            if rd.fieldnames and ('Bpot_start_p50' in rd.fieldnames) == a.no_potential:
+                sys.exit('%s was written with other columns (%s B_pot): choose another folder with --out'
+                         % (runs_table, 'without' if not a.no_potential else 'with'))
+            done = {r['run'] for r in rd}
     todo = [p for p in paths if run_label(p) not in done]
     print(f'{len(paths)} runs chosen, {len(paths) - len(todo)} already in {runs_table}', flush=True)
-    jobs = [(p, outdir, a.passes, not a.no_samples) for p in todo]
+    jobs = [(p, outdir, a.passes, not a.no_samples, not a.no_potential) for p in todo]
     writers = {}
     t0 = time.time()
     with open(table, 'a', newline='') as fw, open(runs_table, 'a', newline='') as fr:

@@ -4,10 +4,16 @@ Ryan Schanta's FUNWAVE-TVD trials (one-dimensional runs over measured Duck profi
 the surface elevation, the wet mask and the breaking viscosity along the whole transect every 0.15 s. They do
 not store the velocity (`U = F` in every file looked at). `pinn/funwave_b.py` rebuilds the model's velocity
 from the surface and returns B = u/C for every crest. This note records the method, the checks, what two
-runs show and what a random sample of 300 runs shows. The numbers were computed on 25 Dec 2026 from two of
-his files (`exp2/tri_00152`, `exp2/tri_00256`), from repeats of those trials made with the public FUNWAVE-TVD
-source (github.com/fengyanshi/FUNWAVE-TVD, commit b4c322e, serial build, single precision) and from the
-tables `funwave_b.py` wrote for the sample.
+runs show, what a random sample of 300 runs shows, and how the crests become test cases for the PINN. The
+numbers were computed on 25 Dec 2026 from two of his files (`exp2/tri_00152`, `exp2/tri_00256`), from repeats
+of those trials made with the public FUNWAVE-TVD source (github.com/fengyanshi/FUNWAVE-TVD, commit b4c322e,
+serial build, single precision) and from the tables `funwave_b.py` wrote for the sample.
+
+There are two values of B in this note. B with the **quadratic profile** takes the crest velocity from the
+model's own velocity profile. B of the **irrotational flow** (`B_pot` in the tables) takes it from the potential
+flow with the same surface and the same volume flux. The second one is the better estimate on steep crests, for
+the reasons given in "Crest velocity without the profile". The tables of the 300 runs still hold the first one
+only.
 
 ## Method
 
@@ -126,6 +132,31 @@ is not 0.85. It differs between the two runs, and it depends on depth and on the
 model's breaking is a threshold on d(eta)/dt, which for a wave of nearly steady form is the front slope
 times the speed, so B and the rule that defines the label measure related things.
 
+## Crest velocity without the profile
+
+The surface and its volume flux fix the irrotational flow beneath them. In two dimensions the streamfunction
+psi (u = psi_z, w = -psi_x) satisfies the Laplace equation, psi = 0 at the bed and psi = P(x) at the surface,
+where P is the volume flux through the water column. The last condition is the kinematic surface condition in
+integral form, because d(eta)/dt = -dP/dx. P is known for every stored run from the volume balance (step 1 of
+the method), so the crest velocity follows from one linear problem, without the dynamic condition and without
+an assumed profile. `crest_potential.py` solves it within four depths of the crest (Chebyshev points over the
+depth, fourth-order differences along x, about 5 ms per crest).
+
+Check on exact steady waves (depth 3 m, wavelength 40 m), with the surface and the flux given everywhere or only
+at points DX apart, and FUNWAVE's quadratic profile on the same waves:
+
+| H/d | exact B | irrotational, continuous | DX 0.25 m | DX 0.5 m | DX 1 m | quadratic, DX 0.05 m | DX 0.5 m | DX 1 m |
+|---|---|---|---|---|---|---|---|---|
+| 0.50 | 0.435 | 0.435 | 0.435 | 0.435 | 0.434 | 0.460 | 0.458 | 0.453 |
+| 0.60 | 0.558 | 0.558 | 0.558 | 0.558 | 0.554 | 0.631 | 0.623 | 0.604 |
+| 0.65 | 0.637 | 0.637 | 0.637 | 0.635 | 0.624 | 0.773 | 0.752 | 0.707 |
+| 0.70 | 0.750 | 0.750 | 0.748 | 0.739 | 0.703 | 1.091 | 0.987 | 0.848 |
+| 0.717 | 0.815 | 0.814 | 0.809 | 0.784 | 0.729 | 1.364 | 1.142 | 0.905 |
+| 0.723 | 0.849 | 0.848 | 0.839 | 0.801 | 0.736 | 1.522 | 1.220 | 0.925 |
+
+The irrotational value is right to 0.001 when the surface is known everywhere. A coarse grid makes it low,
+because the crest is not resolved, whereas the quadratic profile overshoots and gets worse as the grid is refined.
+
 ## The grid
 
 Trial 152 was repeated on finer grids with everything else unchanged (depth interpolated linearly).
@@ -155,12 +186,31 @@ On the grid of the stored run the waves of this trial are 15% lower before the b
 and the place where it starts agrees between them. The surface B at the start rises with resolution, 0.46,
 0.65 and 0.76, and has not converged. The depth-averaged ratio has (0.35 and 0.36).
 
-DX over the depth at which the waves start to break on the fine grids (1.9 m) is 0.69, 0.34 and 0.17. Trial
-256 breaks in 4.7 m of water on the stored grid, where the same DX is 0.28 of the depth, and its B at the
-start, 0.66, matches the middle grid of trial 152. The stored runs therefore resolve the breaking of the
-large waves better than that of the moderate ones. B at the start is still rising at a DX of 0.17 of the
-breaking depth. A finer grid would raise it further, but that would not make it the true crest velocity
-(see "The profile at steep crests" below).
+**A second run and the irrotational value.** Trial 256 was repeated on a grid twice as fine. On the settings of
+the stored run the finer grids fail. The model stops with a surface of thousands of metres after 355 s on DX/2
+and after 21 s on DX/4, in both cases inside the wavemaker. The breaking viscosity is treated explicitly and the
+time step takes no account of it. Inside the wavemaker the viscosity is H sqrt(g H), up to 120 m2/s here, and
+nu dt/dx^2 reaches 6 to 7, ten times the stability limit of the scheme. The repeats of trial 256 on finer grids
+therefore use a time step that also satisfies nu dt/dx^2 < 0.5 (`funwave/funwave_viscous_step.patch`). On the stored grid
+the limit is exceeded as well, in a fifth of the outputs, but it does no harm. With the shorter step the
+significant wave height changes by less than 1% and the skewness by 0.03 or less (compared at eleven positions
+between x = 400 and 1100 m).
+
+| | trial 152 | | | trial 256, first 700 s | |
+|---|---|---|---|---|---|
+| DX | 1.31 m (stored) | 0.65 m | 0.33 m | 1.31 m (stored) | 0.65 m |
+| starts in more than 0.3 m of still water | 16 | 119 | 150 | 65 | 98 |
+| wave height over DX at the start, median | 0.42 | 1.98 | 4.0 | 2.2 | 5.0 |
+| wave height over depth at the start, median | 0.56 | 0.67 | 0.72 | 0.66 | 0.70 |
+| B at the start, irrotational, median (quartiles) | 0.47 (0.37-0.51) | 0.53 (0.49-0.56) | 0.60 (0.50-0.67) | 0.54 (0.47-0.59) | 0.69 (0.60-0.75) |
+| B at the start, quadratic profile, median | 0.46 | 0.65 | 0.77 | 0.67 | 0.93 |
+| B at the start, depth-averaged, median | 0.45 | 0.35 | 0.36 | 0.35 | 0.38 |
+| largest irrotational B at a start | 0.60 | 0.62 | 0.79 | 0.84 | 0.93 |
+
+(`docs/grid_test.csv`.) In both runs B at the start rises as the grid is refined, with either crest velocity,
+and it has not converged at five cells per wave height. The irrotational value rises about half as much. It stays
+below 0.85 at 444 of these 448 starts. So part of the rise found with the quadratic profile was the profile, and
+part is real: on a finer grid the crest gets sharper and higher before its front meets the model's breaking rule.
 
 ## A sample of 300 runs
 
@@ -171,7 +221,10 @@ breaking depth. A finer grid would raise it further, but that would not make it 
 **The grid of the stored runs.** DX is one seventieth of the peak wavelength at the wavemaker (linear theory
 with Tp and the depth there gives a ratio of 70.9 in the median, 67.9 to 74.7 for 98% of the runs). The number
 of grid cells per significant wave height, Hs/DX, is therefore 70 times the offshore steepness. Its median is
-0.73 (10-90% 0.38 to 1.76), and 204 of the 300 runs have less than one cell per wave height.
+0.73 (10-90% 0.38 to 1.76), and 204 of the 300 runs have less than one cell per wave height. Because the two are
+tied, the sample alone cannot tell an effect of the grid from an effect of the wave steepness. The repeats on finer
+grids can (section "The grid"). For the missing breaking of the next paragraph there is one such repeat so far,
+trial 152. The inputs of ten runs without breaking are part of the export below, so that they can be repeated too.
 
 **Half of the runs do not break away from the shoreline.** In 154 of the 300 runs the breaking viscosity
 never starts on a followed crest. Crests are followed while the water is deeper than 0.3 m and the nearest
@@ -186,8 +239,9 @@ dry cell is more than five cells away.
 | 1.5 to 2.5 | 34 | 0 | 13.8% |
 | above 2.5 | 8 | 0 | 20.5% |
 
-**B at the start.** The viscosity starts on 7,534 crests (4.7%). Of these, 7,366 have a B in more than 0.3 m
-of still water, from 145 runs.
+**B at the start** (quadratic profile). The viscosity starts on 7,534 crests (4.7%). Of these, 7,366 have a B in
+more than 0.3 m of still water, from 145 runs. `funwave_b.py` now also writes the irrotational value, so a new
+pass over the same 300 runs gives this section with the better crest velocity.
 
 | velocity taken | B at the start, median (10-90%) |
 |---|---|
@@ -217,7 +271,7 @@ and -0.11 with DX alone. At equal depth a finer grid gives a larger B: for start
 median is 0.61 for DX below 0.9 m, 0.56 for 0.9 to 1.2 m, 0.54 for 1.2 to 1.4 m and 0.50 for 1.4 to 1.6 m
 (0.52 for the 22 starts with a coarser grid).
 The three grids of trial 152 fall on the same curve (wave height over DX 0.42, 1.98 and 4.0, B 0.46, 0.65 and
-0.77 for the starts in more than 0.3 m of still water, `docs/grid_test_trial152.csv`).
+0.77 for the starts in more than 0.3 m of still water, `docs/grid_test.csv`).
 
 ![sample of 300 runs](funwave_b_sample.png)
 
@@ -276,20 +330,54 @@ wave has at H/d near 0.6, where its B is 0.56. The exact wave reaches the value 
 
 ## What the runs can and cannot support
 
-- They cannot test whether B = 0.85 marks breaking. The label is the model's rule on the slope of the front,
-  B at that moment is set by the grid, and the surface velocity of the model is not reliable on steep crests.
-- They do give a surface whose velocity is known everywhere below the steep range (wave height up to about
-  half the depth), for irregular waves over measured profiles. That is a known-answer test for the network
-  on unsteady waves over a sloping bed, with the full surface and with lidar-like sampling.
-- Repeats are exact and cheap (one to two minutes a run on one core), so a few runs can be repeated with the
-  velocity and the profile terms written out, at any output rate and on finer grids.
+- They cannot test whether B = 0.85 marks breaking. The label is the model's rule on the slope of the front, and
+  B at that moment still changes with the grid.
+- They do give surfaces whose velocity is known at every crest, for irregular waves over measured profiles. That
+  is a known-answer test for the network on unsteady waves over a sloping bed, with the full surface and with
+  lidar-like sampling.
+- Repeats are exact and cheap (one to two minutes a run on one core, 4 to 17 times as long on a grid twice as fine),
+  so a few runs can be repeated with the velocity written out, at any output rate and on finer grids.
 
+## Test cases for the PINN
+
+`funwave_export_pinn.py` cuts windows around single crests, like the lidar line of the field data: 40 m long, up to
+5 s long, ending shortly after a reference time. From each run it takes
+
+- crests with a model onset, drawn at random (`onset`), up to the onset,
+- for each of them a crest of the same run that never gets the breaking viscosity, with the same wave height over
+  depth within 0.06 (`steep`), up to its largest height over depth,
+- the crest with the largest B at its model onset (`sharp`).
+
+The file holds the surface on the model's own cells and output times, the depth, the flux, and at every output the
+crest position, C and the crest velocity of the irrotational flow, of the quadratic profile, at z_alpha and averaged
+over the depth. The network gets the surface and the depth only. The irrotational value is the answer it should give,
+because it solves for the same flow.
+
+`run_funwave_waves.py` fits the PINN with the settings of the field runs to the full surface (every output, a point
+every 5 cm, no noise) and to a lidar-like sample of it (5.17 scans per second, clustered gaps that leave about 55% of
+the points, 5 mm of noise), and compares u_c, C and B with the known values.
+
+The finer repeats of trials 152 (DX 0.33 m) and 256 (DX 0.65 m), written out at 20 Hz, gave a first file of 32 crests
+with a known largest B of 0.20 to 0.92. The velocity at z_alpha rebuilt from the surface agrees with the one the model
+wrote out to 0.008 m/s rms at the crests of the first 24 of them (median velocity 1.5 m/s).
+
+First fits (one processor core, 18 min each), one crest of trial 152 with H/h = 0.75 whose known B rises from 0.22 to
+0.64 in five seconds:
+
+| sampling | largest B before the reference time, network | known | median error of u_c | of C | of the depth-averaged velocity |
+|---|---|---|---|---|---|
+| full | 0.610 | 0.639 | +1.7% | 0.0% | +1.3% |
+| lidar | 0.617 | 0.638 | +1.8% | -0.5% | +1.0% |
 ## Running it
 
 ```bash
 python3 pinn/funwave_b.py /media/msnouri/Expansion/Ryan --sample 300 --jobs 4
 python3 pinn/plot_funwave_b.py ~/funwave_B exp2_tri_00152 exp2_tri_00256
-python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial152.csv
+python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test.csv
+
+# test cases for the PINN: ten resolved runs, plus the inputs of ten runs without breaking for repeats
+python3 pinn/funwave_export_pinn.py /media/msnouri/Expansion/Ryan              # writes ~/funwave_pinn
+python pinn/run_funwave_waves.py funwave_waves.npz --outdir runs/funwave       # on the computer with the GPU
 ```
 
 The script reads one row of each NetCDF file and writes to `~/funwave_B` (never into the folder it reads):

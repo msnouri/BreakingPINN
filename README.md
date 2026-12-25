@@ -51,16 +51,18 @@ between flux and velocity, follows every crest and returns B. Against repeats of
 output, B at the crests is within 0.002 (moderate waves) and 0.013 (very energetic waves) rms of the value from
 the model's own velocity. Method, checks and results are in `docs/funwave_b.md`.
 
-In a random sample of 300 runs, half have no breaking away from the shoreline, because the grid gives less
-than one cell per wave height. Where the model does start its breaking, B is 0.55 in the median, not 0.85,
-and the value follows the number of grid cells per wave height (0.42 below half a cell, 0.86 at four to six
-cells). The model's breaking is a rule on the slope of the front, so these runs cannot test the criterion.
-They can serve as a known-answer test for the network, because the velocity beneath every crest is known.
+In a random sample of 300 runs, half have no breaking away from the shoreline, nearly all of them with less
+than one grid cell per wave height. Where the model does start its breaking, B is well below 0.85, and it
+still rises when a run is repeated on a finer grid. The model's breaking is a rule on the slope of the front,
+so these runs cannot test the criterion. They serve as a known-answer test for the network, because the surface
+and its volume flux fix the velocity beneath every crest.
 
 ```bash
 python3 pinn/funwave_b.py /path/to/runs --sample 300 --jobs 4     # tables of runs and waves + one file of crests per run
 python3 pinn/plot_funwave_b.py ~/funwave_B exp2_tri_00152 exp2_tri_00256
-python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial152.csv   # summary and figure of the set
+python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test.csv   # summary and figure of the set
+python3 pinn/funwave_export_pinn.py /path/to/runs                 # single crests with known velocity, for the PINN
+python pinn/run_funwave_waves.py funwave_waves.npz --outdir runs/funwave   # fit them and compare (GPU)
 ```
 
 ## Layout
@@ -78,6 +80,9 @@ python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial
 | `pinn/plot_overview.py` | Diagram of the approach: three kinds of data, one reconstruction, two tests |
 | `pinn/funwave_b.py`, `plot_funwave_b.py` | B at every crest of FUNWAVE-TVD runs that saved only the surface; figure |
 | `pinn/summarise_funwave_b.py` | Summary and figure of a set of runs analysed with `funwave_b.py` |
+| `pinn/crest_potential.py` | Crest velocity of the irrotational flow with a given surface and volume flux |
+| `pinn/funwave_export_pinn.py`, `run_funwave_waves.py` | FUNWAVE crests with known velocity as test cases for the PINN; the fits and their comparison |
+| `pinn/funwave_repeat.py`, `funwave/` | Repeats of stored FUNWAVE runs, on the same or a finer grid, with the velocity written out; two small patches of the model |
 | `pinn/inspect_funwave_data.py`, `inspect_funwave_nc.py`, `funwave_extract_sample.py` | Inventory of a folder of FUNWAVE runs, NetCDF headers, small samples |
 | `pinn/funwave_profile_check.py` | FUNWAVE's quadratic velocity profile applied to exact steady waves |
 | `matlab/carini_wave_inventory.m` | Inventory of the waves, breaker classes and records before onset |

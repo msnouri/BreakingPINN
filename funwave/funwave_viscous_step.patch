@@ -1,0 +1,61 @@
+diff --git a/src/breaker.F b/src/breaker.F
+index 5ec5e07..62c74b5 100644
+--- a/src/breaker.F
++++ b/src/breaker.F
+@@ -89,7 +89,7 @@ SUBROUTINE BREAKING(M,N,ETAx,ETAy,ETAT,Cbrk1,Cbrk2,H,MinDepthFrc,&
+      USE PARAM
+      USE GLOBAL,ONLY : Depth,nu_break,ETA,Nghost,Xc_WK,Yc_WK,Ibeg,Iend,&
+                        Jbeg,Jend,Width_WK,Xc_WK,Yc_WK,Ywidth_WK, &
+-                       WAVEMAKER_Cbrk,nu_bkg,&
++                       WAVEMAKER_Cbrk,nu_bkg,NU_WANTED,&
+                        ROLLER_FLUX, UNDERTOW_U, UNDERTOW_V,ETAmean, &
+                        U,V,tmp4preview
+ # if defined(PARALLEL)
+@@ -348,7 +348,11 @@ SUBROUTINE BREAKING(M,N,ETAx,ETAy,ETAT,Cbrk1,Cbrk2,H,MinDepthFrc,&
+   ! end vis_depth_ratio
+ 
+      ENDDO
+-     ENDDO
+-
++     ENDDO
++
++! repeats only: a front that starts to break within a step waits for the next, shorter step to get its full viscosity
++     NU_WANTED=MAXVAL(nu_break(Ibeg:Iend,Jbeg:Jend))
++     nu_break=MIN(nu_break,0.5_SP*DX*DX/DT)
++
+ END SUBROUTINE BREAKING
+ 
+diff --git a/src/misc.F b/src/misc.F
+index f2f0d70..ea86c1a 100644
+--- a/src/misc.F
++++ b/src/misc.F
+@@ -215,7 +215,7 @@ endsubroutine grid_range_per_procs
+ 
+ SUBROUTINE ESTIMATE_DT(M,N,DX,DY,U,V,H,MinDepthFrc,DT,CFL,TIME)
+      USE PARAM
+-     USE GLOBAL, ONLY : DT_fixed, FIXED_DT
++     USE GLOBAL, ONLY : DT_fixed, FIXED_DT, NU_WANTED
+ # if defined (PARALLEL)
+      USE GLOBAL, ONLY : ier,myid
+ # endif
+@@ -290,6 +290,8 @@ SUBROUTINE ESTIMATE_DT(M,N,DX,DY,U,V,H,MinDepthFrc,DT,CFL,TIME)
+      DT = DT_tmp
+     ENDIF
+ 
++! repeats only: the explicit viscous term of the breaking scheme limits the time step as well
++     IF(NU_WANTED>SMALL) DT=MIN(DT,0.5_SP*DX*DX/NU_WANTED)
+ ! TEMP
+      TIME=TIME+DT
+ 
+diff --git a/src/mod_global.F b/src/mod_global.F
+index 97412b6..bfe8c0b 100755
+--- a/src/mod_global.F
++++ b/src/mod_global.F
+@@ -429,6 +429,7 @@ MODULE GLOBAL
+        REAL(SP) :: Csp = 0.15
+        REAL(SP) :: CDsponge = 0.0
+        REAL(SP) :: WAVEMAKER_Cbrk
++       REAL(SP) :: NU_WANTED=0.0  ! largest breaking viscosity before the cap (repeats only)
+        LOGICAL :: ETA_LIMITER = .FALSE.
+        REAL(SP) :: CrestLimit, TroughLimit
+ 	!ykchoi 

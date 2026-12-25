@@ -1,0 +1,42 @@
+diff --git a/src/io.F b/src/io.F
+index 009dc36..f558aff 100755
+--- a/src/io.F
++++ b/src/io.F
+@@ -4897,6 +4897,8 @@ SUBROUTINE PutFile(FILE,PHI)
+      IMPLICIT NONE
+      REAL(SP),DIMENSION(Mloc,Nloc),INTENT(IN) :: PHI
+      CHARACTER(LEN=80) FILE
++     CHARACTER(LEN=80) ONE_NAME
++     INTEGER :: KU
+      LOGICAL :: FirstCallPutFile = .TRUE.
+      SAVE  FirstCallPutFile
+ 
+@@ -4910,18 +4912,16 @@ SUBROUTINE PutFile(FILE,PHI)
+         write(FORMAT_LEN(16:16),'(A1)') ')'
+      ENDIF
+ 
+-        OPEN(1,FILE=TRIM(FILE))
+-# if defined(DEBUG)
+-        DO J=1,Nloc
+-           WRITE(1,100)(real(PHI(I,J)),I=1,Mloc)
+-        ENDDO
+-# else
+-        DO J=Nghost+1,Nloc-Nghost,OUTPUT_RES
+-           WRITE(1,FORMAT_LEN)(real(PHI(I,J)),I=Nghost+1,Mloc-Nghost,OUTPUT_RES)
+-        ENDDO
+-# endif
+-100  FORMAT(5000E16.6)
+-!100   FORMAT(FORMAT_LEN)
++! repeats only: the middle row as raw 4-byte reals, appended to one file per field
++        KU=LEN_TRIM(FILE)
++        IF(KU>6.AND.FILE(KU-5:KU-5)=='_')THEN
++          ONE_NAME=FILE(1:KU-6)//'.bin'
++          OPEN(1,FILE=TRIM(ONE_NAME),FORM='UNFORMATTED',ACCESS='STREAM',STATUS='UNKNOWN',POSITION='APPEND')
++        ELSE
++          OPEN(1,FILE=TRIM(FILE),FORM='UNFORMATTED',ACCESS='STREAM',STATUS='REPLACE')
++        ENDIF
++        J=Nghost+(Nloc-2*Nghost+1)/2
++        WRITE(1)(real(PHI(I,J)),I=Nghost+1,Mloc-Nghost,OUTPUT_RES)
+         CLOSE(1)
+ END SUBROUTINE PutFile
+ 

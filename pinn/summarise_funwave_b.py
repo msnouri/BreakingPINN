@@ -2,7 +2,7 @@
 """What a set of FUNWAVE-TVD runs analysed with funwave_b.py shows: a text summary and one figure.
 
     python3 summarise_funwave_b.py ~/funwave_B
-    python3 summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial152.csv
+    python3 summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test.csv
 
 Reads funwave_b_runs.csv (one row per run) and funwave_b_waves.csv (one row per followed crest) from the folder,
 prints the summary and writes it to funwave_b_summary.txt there. Unless --no-figure is given it also draws
@@ -13,7 +13,11 @@ fig_funwave_sample.pdf and .png in the folder:
 The figure uses the words of the paper: a run is a simulation, and the start of the breaking viscosity on the
 front face of a crest is the model onset.
 
---grid-test adds the medians of one run repeated on several grids (columns height_over_dx, B_onset).
+When the tables hold B_pot (funwave_b.py since 25 Dec 2026), B is taken from the crest velocity of the irrotational
+flow with the stored surface and flux, and the value from the model's own quadratic profile is shown next to it.
+Older tables have the second value only.
+
+--grid-test adds the medians of runs repeated on several grids (columns run, height_over_dx, B_onset, B_pot_onset).
 Only the two tables are read. Needs numpy and scipy, and matplotlib for the figure.
 """
 import argparse
@@ -29,18 +33,20 @@ RUN_COLS = ('Hs', 'Tp', 'dx', 'depth_wk', 'outputs', 'waves', 'starts', 'born_br
 WAVE_COLS = ('breaks', 'born_breaking', 'B_max', 'depth_Bmax', 'height_Bmax', 'Bbar_at_Bmax', 'rate_max', 'gamma_max',
              't_Bmax', 't_onset', 'depth_onset', 'height_onset', 'B_onset', 'B_bar_onset', 'B_alpha_onset',
              'front_rate_onset', 'B_0.5s_before', 'B_1s_before', 'B_2s_before', 'Hs', 'dx')
+POT_COLS = ('B_pot_at_Bmax', 'B_pot_onset', 'B_pot_0.5s_before', 'B_pot_1s_before', 'B_pot_2s_before')
 HDX_EDGES = (0.2, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)          # wave height at the start over DX
 RES_EDGES = (0.1, 0.2, 0.3, 0.4, 0.5, 0.65, 0.8, 1.0, 1.3, 1.7, 2.5, 6.0)   # DX over still-water depth at the start
 RUN_HDX_EDGES = (0.0, 0.5, 0.75, 1.0, 1.5, 2.5, 99.0)                # Hs over DX of the run
 
 
-def read_table(path, numeric):
+def read_table(path, numeric, optional=()):
     """Numeric columns of a table written by funwave_b.py as float arrays, and the run label of every row."""
-    cols = {c: array('d') for c in numeric}
     labels = []
     with open(path, newline='') as fh:
         rd = csv.reader(fh)
         head = next(rd)
+        numeric = tuple(numeric) + (tuple(optional) if all(c in head for c in optional) else ())
+        cols = {c: array('d') for c in numeric}
         missing = [c for c in numeric if c not in head]
         if missing:
             raise SystemExit(f'{path}: no column {missing[0]}; was it written by an older funwave_b.py?')
@@ -59,7 +65,11 @@ def read_table(path, numeric):
 def load(runs_csv, waves_csv, min_depth=0.3):
     """The two tables, with the derived columns used below."""
     R, rlab = read_table(runs_csv, RUN_COLS)
-    W, wlab = read_table(waves_csv, WAVE_COLS)
+    W, wlab = read_table(waves_csv, WAVE_COLS, POT_COLS)
+    pot = 'B_pot_onset' in W
+    onset, top, before = ('B_pot_onset', 'B_pot_at_Bmax', POT_COLS[2:]) if pot else ('B_onset', 'B_max', ('B_0.5s_before', 'B_1s_before', 'B_2s_before'))
+    W['on'], W['top'] = W[onset], W[top]                           # the value used throughout
+    W['before'] = np.stack([W[c] for c in before], axis=1)
     names = sorted(set(rlab) | set(wlab))
     code = {n: i for i, n in enumerate(names)}
     R['run'] = np.array([code[n] for n in rlab])
@@ -69,14 +79,14 @@ def load(runs_csv, waves_csv, min_depth=0.3):
     R['share'] = R['starts'] / np.maximum(R['waves'], 1)
     W['start'] = (W['breaks'] == 1) & (W['born_breaking'] == 0)
     W['never'] = W['breaks'] == 0
-    W['used'] = W['start'] & np.isfinite(W['B_onset']) & (W['depth_onset'] > min_depth)
+    W['used'] = W['start'] & np.isfinite(W['on']) & (W['depth_onset'] > min_depth)
     with np.errstate(divide='ignore', invalid='ignore'):
         W['res'] = W['dx'] / W['depth_onset']
         W['hdx'] = W['height_onset'] / W['dx']
         W['gam'] = W['height_onset'] / W['depth_onset']
         W['gB'] = W['height_Bmax'] / W['depth_Bmax']
         W['resB'] = W['dx'] / W['depth_Bmax']
-    return dict(R=R, W=W, names=names, min_depth=min_depth, sets=[n.rsplit('_tri_', 1)[0] for n in rlab])
+    return dict(R=R, W=W, names=names, min_depth=min_depth, pot=pot, sets=[n.rsplit('_tri_', 1)[0] for n in rlab])
 
 
 def wavelength(T, h):
@@ -121,7 +131,7 @@ def binned(x, y, edges, min_n=20):
     return rows
 
 
-def matched_roc(A, B, keys, edges, value='B_max', min_n=20):
+def matched_roc(A, B, keys, edges, value='top', min_n=20):
     """ROC area of `value` within cells of the grid `edges` over the columns `keys`, weighted by n_a n_b / (n_a + n_b)."""
     def cell(D):
         c = np.zeros(D[keys[0]].size, dtype=np.int64)
@@ -182,25 +192,31 @@ def summary_lines(D):
     L.append(f"starts with B in more than {md:g} m of still water: {ns}, from {np.unique(S['run']).size} runs")
     if ns == 0:
         return L
-    for name, col in (('velocity at z_alpha (what FUNWAVE writes out)', 'B_alpha_onset'), ('depth-averaged velocity', 'B_bar_onset'),
-                      ('velocity at the surface', 'B_onset')):
+    levels = [('velocity at z_alpha (what FUNWAVE writes out)', 'B_alpha_onset'), ('depth-averaged velocity', 'B_bar_onset'),
+              ("crest, FUNWAVE's quadratic profile", 'B_onset')]
+    if D['pot']:
+        levels.append(('crest, irrotational flow', 'B_pot_onset'))
+    for name, col in levels:
         L.append(f"   B at the start, {name:46s} median {q(S[col], 50):.3f} (10-90% {q(S[col], 10):.3f} to {q(S[col], 90):.3f})")
-    L.append(f"   below 0.85: {100 * (S['B_onset'] < 0.85).mean():.1f}%; at or above: {int((S['B_onset'] >= 0.85).sum())} in "
-             f"{np.unique(S['run'][S['B_onset'] >= 0.85]).size} runs")
+    L.append('')
+    L.append(f"B below is the value with the crest velocity {'of the irrotational flow' if D['pot'] else 'of the quadratic profile'}")
+    L.append(f"   below 0.85: {100 * (S['on'] < 0.85).mean():.1f}%; at or above: {int((S['on'] >= 0.85).sum())} in "
+             f"{np.unique(S['run'][S['on'] >= 0.85]).size} runs")
     L.append(f"   still-water depth at the start: median {q(S['depth_onset'], 50):.2f} m (10-90% {q(S['depth_onset'], 10):.2f} to {q(S['depth_onset'], 90):.2f}); "
              f"wave height over depth: median {q(S['gam'], 50):.2f}; wave height over DX: median {q(S['hdx'], 50):.2f}")
     L.append(f"   FUNWAVE's test value on the front at the start (it starts at 0.65): median {q(S['front_rate_onset'], 50):.3f}")
-    L.append(f"   B 0.5, 1 and 2 s before the start: median {q(S['B_0.5s_before'], 50):.3f}, {q(S['B_1s_before'], 50):.3f}, {q(S['B_2s_before'], 50):.3f}")
-    L.append(f"   rank correlation of B at the start with wave height over DX {rank_corr(S['hdx'], S['B_onset']):.2f}, with DX over depth "
-             f"{rank_corr(S['res'], S['B_onset']):.2f}, with depth {rank_corr(S['depth_onset'], S['B_onset']):.2f}, with DX {rank_corr(S['dx'], S['B_onset']):.2f}")
+    L.append("   B 0.5, 1 and 2 s before the start: median " + ', '.join('%.3f' % q(S['before'][:, j], 50) for j in range(3)))
+    L.append(f"   rank correlation of B at the start with wave height over DX {rank_corr(S['hdx'], S['on']):.2f}, with DX over depth "
+             f"{rank_corr(S['res'], S['on']):.2f}, with depth {rank_corr(S['depth_onset'], S['on']):.2f}, with DX {rank_corr(S['dx'], S['on']):.2f}, "
+             f"with wave height over depth {rank_corr(S['gam'], S['on']):.2f}")
 
     for title, key, edges in (('wave height at the start over DX', 'hdx', HDX_EDGES), ('DX over still-water depth at the start', 'res', RES_EDGES)):
         L.append('')
-        L.append(f"   {title:40s} starts   runs    B at the start: 25%   median   75%    depth-averaged   below 0.85")
-        for a0, a1, m, p25, p50, p75 in binned(S[key], S['B_onset'], edges):
+        L.append(f"   {title:40s} starts   runs    B at the start: 25%   median   75%    quadratic profile   depth-averaged   below 0.85   height/depth")
+        for a0, a1, m, p25, p50, p75 in binned(S[key], S['on'], edges):
             g = (S[key] >= a0) & (S[key] < a1)
             L.append(f"   {a0:5.2f} to {a1:5.2f}                           {m:6d}  {np.unique(S['run'][g]).size:5d}                    {p25:.3f}   {p50:.3f}   {p75:.3f}"
-                     f"        {q(S['B_bar_onset'][g], 50):.3f}        {100 * (S['B_onset'][g] < 0.85).mean():5.1f}%")
+                     f"         {q(S['B_onset'][g], 50):.3f}            {q(S['B_bar_onset'][g], 50):.3f}         {100 * (S['on'][g] < 0.85).mean():5.1f}%        {q(S['gam'][g], 50):.2f}")
 
     L.append('')
     L.append("   median B at the start by depth at the start (rows) and DX (columns); bins with 15 starts or more")
@@ -210,27 +226,28 @@ def summary_lines(D):
         row = f"   {d0:4.1f} to {d1:4.1f}     "
         for a0, a1 in zip(dxe[:-1], dxe[1:]):
             g = (S['depth_onset'] >= d0) & (S['depth_onset'] < d1) & (S['dx'] >= a0) & (S['dx'] < a1)
-            row += (f"{q(S['B_onset'][g], 50):.3f} ({int(g.sum()):4d})     " if g.sum() >= 15 else "    -            ")
+            row += (f"{q(S['on'][g], 50):.3f} ({int(g.sum()):4d})     " if g.sum() >= 15 else "    -            ")
         L.append(row)
 
     L.append('')
-    hi = N['B_max'] >= 0.85
+    hi = N['top'] >= 0.85
     deep = N['depth_Bmax'] >= 0.5
-    L.append(f"crests on which the viscosity never starts: largest B median {q(N['B_max'], 50):.3f}, 95% {q(N['B_max'], 95):.3f}; reaching 0.85: {int(hi.sum())} of {hi.size} "
+    where = ' (at the output where the quadratic profile gives the largest value)' if D['pot'] else ''
+    L.append(f"crests on which the viscosity never starts: largest B{where} median {q(N['top'], 50):.3f}, 95% {q(N['top'], 95):.3f}; reaching 0.85: {int(hi.sum())} of {hi.size} "
              f"({100 * hi.mean():.3f}%), of which {int((hi & deep).sum())} have that B in 0.5 m of still water or more")
 
     L.append('')
     L.append("ROC areas, crests on which the viscosity starts against those on which it never does")
-    L.append(f"   largest B up to the start: {roc(st['B_max'], N['B_max']):.3f}; B 0.5, 1 and 2 s before the start: {roc(st['B_0.5s_before'], N['B_max']):.3f}, "
-             f"{roc(st['B_1s_before'], N['B_max']):.3f}, {roc(st['B_2s_before'], N['B_max']):.3f}")
+    L.append(f"   largest B up to the start: {roc(st['top'], N['top']):.3f}; B 0.5, 1 and 2 s before the start: "
+             + ', '.join('%.3f' % roc(st['before'][:, j], N['top']) for j in range(3)))
     L.append(f"   largest wave height over depth: {roc(st['gamma_max'], N['gamma_max']):.3f}; depth-averaged ratio where B is largest: {roc(st['Bbar_at_Bmax'], N['Bbar_at_Bmax']):.3f}; "
              f"FUNWAVE's own test value: {roc(st['rate_max'], N['rate_max']):.3f}")
-    A = take(W, W['start'] & np.isfinite(W['B_max']) & (W['depth_Bmax'] >= 0.5))
-    Bn = take(W, W['never'] & np.isfinite(W['B_max']) & (W['depth_Bmax'] >= 0.5))
+    A = take(W, W['start'] & np.isfinite(W['top']) & (W['depth_Bmax'] >= 0.5))
+    Bn = take(W, W['never'] & np.isfinite(W['top']) & (W['depth_Bmax'] >= 0.5))
     ge = np.round(np.arange(0.2, 1.31, 0.1), 2)
     m1, n1 = matched_roc(A, Bn, ('gB',), (ge,))
     m2, n2 = matched_roc(A, Bn, ('gB', 'resB'), (ge, np.array([0.1, 0.3, 0.5, 0.8, 1.3, 3.0])))
-    L.append(f"   with the largest B in 0.5 m of still water or more ({A['B_max'].size} against {Bn['B_max'].size}): B {roc(A['B_max'], Bn['B_max']):.3f}; "
+    L.append(f"   with the largest B in 0.5 m of still water or more ({A['top'].size} against {Bn['top'].size}): B {roc(A['top'], Bn['top']):.3f}; "
              f"wave height over depth at that place {roc(A['gB'], Bn['gB']):.3f}")
     L.append(f"   B among crests of the same height over depth (bins of 0.1, {n1} bins): {m1:.3f}; of the same height over depth and the same DX over depth ({n2} bins): {m2:.3f}")
     lead = A['t_onset'] - A['t_Bmax']
@@ -244,7 +261,7 @@ def summary_lines(D):
         g = S['run'] == r
         if g.sum() >= 30 and q(S['res'][g], 50) <= 0.35:
             j = int(np.nonzero(R['run'] == r)[0][0])
-            cand.append((q(S['res'][g], 50), f"   {D['names'][r]:22s} {int(g.sum()):6d}      {q(S['B_onset'][g], 50):.3f}      {q(S['res'][g], 50):.3f}      {q(S['depth_onset'][g], 50):5.2f}       "
+            cand.append((q(S['res'][g], 50), f"   {D['names'][r]:22s} {int(g.sum()):6d}      {q(S['on'][g], 50):.3f}      {q(S['res'][g], 50):.3f}      {q(S['depth_onset'][g], 50):5.2f}       "
                                              f"{q(S['hdx'][g], 50):5.2f}    {R['Hs'][j]:5.2f}  {R['Tp'][j]:5.1f}  {R['dx'][j]:5.2f}"))
     L.extend(line for _, line in sorted(cand)[:25])
     L.append(f"   {len(cand)} of {n} runs")
@@ -284,26 +301,32 @@ def draw_figure(D, grid_test=None, floor=0.06):
               loc='upper center', bbox_to_anchor=(0.5, -0.16), ncol=1, handletextpad=0.4)
 
     ax = axs[1]
-    rows = binned(S['hdx'], S['B_onset'], HDX_EDGES)
+    rows = binned(S['hdx'], S['on'], HDX_EDGES)
     bc = np.array([np.sqrt(r[0] * r[1]) for r in rows])
     bbar = np.array([q(S['B_bar_onset'][(S['hdx'] >= r[0]) & (S['hdx'] < r[1])], 50) for r in rows])
-    ax.plot(S['hdx'], S['B_onset'], '.', ms=2.5, color='#8C8C8C', alpha=0.35, rasterized=True, zorder=1)
+    ax.plot(S['hdx'], S['on'], '.', ms=2.5, color='#8C8C8C', alpha=0.35, rasterized=True, zorder=1)
     if rows:
         ax.fill_between(bc, [r[3] for r in rows], [r[5] for r in rows], color='k', alpha=0.18, lw=0, zorder=2)
         ax.plot(bc, [r[4] for r in rows], 'k-', lw=2.2, zorder=3)
         ax.plot(bc, bbar, 'k:', lw=1.8, zorder=3)
+        if D['pot']:
+            prof = [q(S['B_onset'][(S['hdx'] >= r[0]) & (S['hdx'] < r[1])], 50) for r in rows]
+            ax.plot(bc, prof, 'k-.', lw=1.8, zorder=3)
     hand = [Line2D([], [], marker='.', ls='', ms=9, color='#8C8C8C', label='model onset'),
             Line2D([], [], color='k', lw=2.2, label='median and quartiles'),
             Line2D([], [], color='k', lw=1.8, ls=':', label='median with the depth-averaged velocity')]
-    if grid_test is not None and len(grid_test):
-        g = np.asarray(grid_test, float)
-        ax.plot(g[:, 0], g[:, 1], 's-', ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, zorder=4)
-        hand.append(Line2D([], [], marker='s', ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, label='one simulation on three grids'))
+    if D['pot']:
+        hand.append(Line2D([], [], color='k', lw=1.8, ls='-.', label="median with the model's own profile"))
+    if grid_test:
+        for mk, (name, pts) in zip('sD^v', sorted(grid_test.items())):
+            g = np.asarray([(p[0], p[2] if D['pot'] else p[1]) for p in pts], float)
+            ax.plot(g[:, 0], g[:, 1], mk + '-', ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, zorder=4)
+            hand.append(Line2D([], [], marker=mk, ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, label='%s on %d grids' % (name, len(pts))))
     ax.axhline(0.85, color='k', ls='--', lw=1.2, zorder=0)
     ax.set_xscale('log')
     lo, hi = float(np.nanmin(S['hdx'])), float(np.nanmax(S['hdx']))
     ax.set_xlim(0.8 * lo, 1.6 * hi)
-    ax.set_ylim(np.floor(float(np.nanmin(S['B_onset'])) * 10) / 10 - 0.02, np.ceil(float(np.nanmax(S['B_onset'])) * 10) / 10 + 0.02)
+    ax.set_ylim(np.floor(float(np.nanmin(S['on'])) * 10) / 10 - 0.02, max(np.ceil(float(np.nanmax(S['on'])) * 10) / 10, 0.9) + 0.02)
     xt = [t for t in (0.1, 0.2, 0.5, 1, 2, 5, 10) if ax.get_xlim()[0] <= t <= ax.get_xlim()[1]]
     ax.set_xticks(xt)
     ax.set_xticklabels([f'{t:g}' for t in xt])
@@ -317,16 +340,19 @@ def draw_figure(D, grid_test=None, floor=0.06):
 
 
 def read_grid_test(path):
-    """Columns height_over_dx and B_onset of a small table: one row per grid of a run repeated on several grids."""
+    """{name: [(height_over_dx, B_onset, B_pot_onset), ...]} from a small table: one row per run and grid."""
+    out = {}
     with open(path, newline='') as fh:
-        return [(float(r['height_over_dx']), float(r['B_onset'])) for r in csv.DictReader(fh)]
+        for r in csv.DictReader(fh):
+            out.setdefault(r.get('run') or 'one simulation', []).append((float(r['height_over_dx']), float(r['B_onset']), float(r.get('B_pot_onset') or 'nan')))
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('folder', help='the --out folder of funwave_b.py')
     ap.add_argument('--min-depth', type=float, default=0.3, help='leave out starts in still water shallower than this (m)')
-    ap.add_argument('--grid-test', help='table of one run repeated on several grids, drawn as squares in panel (b)')
+    ap.add_argument('--grid-test', help='table of runs repeated on several grids, drawn in panel (b)')
     ap.add_argument('--no-figure', action='store_true', help='print the summary only')
     a = ap.parse_args()
     folder = os.path.expanduser(a.folder)
