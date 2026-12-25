@@ -10,6 +10,8 @@ fig_funwave_sample.pdf and .png in the folder:
 (a) the share of crests on which FUNWAVE's breaking viscosity starts against the number of grid cells per
     significant wave height, one point per run;
 (b) B at each start against the number of grid cells per wave height there, with the median and the quartiles.
+The figure uses the words of the paper: a run is a simulation, and the start of the breaking viscosity on the
+front face of a crest is the model onset.
 
 --grid-test adds the medians of one run repeated on several grids (columns height_over_dx, B_onset).
 Only the two tables are read. Needs numpy and scipy, and matplotlib for the figure.
@@ -274,10 +276,10 @@ def draw_figure(D, grid_test=None, floor=0.06):
     ax.set_xticklabels([f'{t:g}' for t in xt])
     ax.minorticks_off()
     ax.set_xlabel(r'grid cells per significant wave height, $H_s/\Delta x$')
-    ax.set_ylabel(r'crests on which breaking starts (\%)')
-    ax.set_title('(a) one point per run', loc='left')
-    ax.legend(handles=[Line2D([], [], marker='o', ls='', ms=7, mfc=blue, mec='none', label='run with breaking away from the shoreline'),
-                       Line2D([], [], marker='o', ls='', ms=7, mfc='none', mec=blue, mew=1.0, label=f'run with none ({int(none.sum())} of {none.size})'),
+    ax.set_ylabel(r'crests with a model onset (\%)')
+    ax.set_title('(a) one point per simulation', loc='left')
+    ax.legend(handles=[Line2D([], [], marker='o', ls='', ms=7, mfc=blue, mec='none', label='simulation with model breaking away from the shoreline'),
+                       Line2D([], [], marker='o', ls='', ms=7, mfc='none', mec=blue, mew=1.0, label=f'simulation with none ({int(none.sum())} of {none.size})'),
                        Line2D([], [], color='k', ls=':', lw=1.2, label='one grid cell per significant wave height')],
               loc='upper center', bbox_to_anchor=(0.5, -0.16), ncol=1, handletextpad=0.4)
 
@@ -290,13 +292,13 @@ def draw_figure(D, grid_test=None, floor=0.06):
         ax.fill_between(bc, [r[3] for r in rows], [r[5] for r in rows], color='k', alpha=0.18, lw=0, zorder=2)
         ax.plot(bc, [r[4] for r in rows], 'k-', lw=2.2, zorder=3)
         ax.plot(bc, bbar, 'k:', lw=1.8, zorder=3)
-    hand = [Line2D([], [], marker='.', ls='', ms=9, color='#8C8C8C', label='start of the breaking viscosity'),
+    hand = [Line2D([], [], marker='.', ls='', ms=9, color='#8C8C8C', label='model onset'),
             Line2D([], [], color='k', lw=2.2, label='median and quartiles'),
             Line2D([], [], color='k', lw=1.8, ls=':', label='median with the depth-averaged velocity')]
     if grid_test is not None and len(grid_test):
         g = np.asarray(grid_test, float)
         ax.plot(g[:, 0], g[:, 1], 's-', ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, zorder=4)
-        hand.append(Line2D([], [], marker='s', ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, label='one run on three grids'))
+        hand.append(Line2D([], [], marker='s', ms=9, mfc='white', mec=orange, mew=2.0, color=orange, lw=1.5, label='one simulation on three grids'))
     ax.axhline(0.85, color='k', ls='--', lw=1.2, zorder=0)
     ax.set_xscale('log')
     lo, hi = float(np.nanmin(S['hdx'])), float(np.nanmax(S['hdx']))
@@ -306,10 +308,10 @@ def draw_figure(D, grid_test=None, floor=0.06):
     ax.set_xticks(xt)
     ax.set_xticklabels([f'{t:g}' for t in xt])
     ax.minorticks_off()
-    ax.set_xlabel(r'grid cells per wave height where breaking starts, $H/\Delta x$')
-    ax.set_ylabel(r'$B$ at the start of breaking')
+    ax.set_xlabel(r'grid cells per wave height at the model onset, $H/\Delta x$')
+    ax.set_ylabel(r'$B$ at the model onset')
     ax.text(0.03, 0.85 + 0.012, r'$B = 0.85$', transform=ax.get_yaxis_transform(), ha='left', va='bottom', fontsize=14)
-    ax.set_title('(b) one point per start of breaking', loc='left')
+    ax.set_title('(b) one point per model onset', loc='left')
     ax.legend(handles=hand, loc='upper center', bbox_to_anchor=(0.5, -0.16), ncol=2, handletextpad=0.4, columnspacing=1.2)
     return fig
 

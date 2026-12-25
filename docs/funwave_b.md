@@ -224,7 +224,8 @@ The three grids of trial 152 fall on the same curve (wave height over DX 0.42, 1
 Share of followed crests on which the breaking viscosity starts against the number of grid cells per
 significant wave height, one point per run (a), and B at each start against the number of grid cells per wave
 height there (b). Line and band are the median and the quartiles, the dotted line the median with the
-depth-averaged velocity, the squares trial 152 on three grids.
+depth-averaged velocity, the squares trial 152 on three grids. The labels use the words of the paper: a run
+is a simulation, and the start of the breaking viscosity on a crest is its model onset.
 
 **Ranking.** ROC areas for the crests on which the viscosity starts against those on which it never does:
 

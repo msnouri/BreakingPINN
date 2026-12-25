@@ -75,6 +75,7 @@ python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial
 | `pinn/bench_steady.py`, `collect_results.py`, `plot_bench.py` | Steady-wave benchmark and its table and figure |
 | `pinn/bench_high.sh` | Benchmark near the threshold: steady waves with B = 0.75–0.88 |
 | `pinn/plot_breakers.py`, `pinn/figstyle.py` | Field-results figure; common LaTeX figure style |
+| `pinn/plot_overview.py` | Diagram of the approach: three kinds of data, one reconstruction, two tests |
 | `pinn/funwave_b.py`, `plot_funwave_b.py` | B at every crest of FUNWAVE-TVD runs that saved only the surface; figure |
 | `pinn/summarise_funwave_b.py` | Summary and figure of a set of runs analysed with `funwave_b.py` |
 | `pinn/inspect_funwave_data.py`, `inspect_funwave_nc.py`, `funwave_extract_sample.py` | Inventory of a folder of FUNWAVE runs, NetCDF headers, small samples |
