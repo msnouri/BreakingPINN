@@ -5,7 +5,10 @@
     python run_funwave_waves.py funwave_waves.npz                    # every crest, both samplings
     python run_funwave_waves.py funwave_waves.npz --summary-only     # rebuild the table
 
-funwave_waves.npz comes from funwave_export_pinn.py. Each crest is fitted twice, with the settings of the field runs:
+funwave_waves.npz comes from funwave_export_pinn.py. Every crest is scaled (Froude) to 3.5 m of still water, the depth of
+the lidar line at Duck, so that the window, the scan rate, the gaps, the noise and the tolerances of the fit mean the same
+as in the field runs. B does not change with this scaling. The results are written in the size of the simulation. Each
+crest is fitted twice, with the settings of the field runs:
 
     full     the surface at every stored output, a point every 5 cm, no gaps and no noise
     lidar    the surface sampled like the Duck lidar: 5.17 scans per second, clustered gaps that leave about 55% of the
@@ -33,6 +36,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 FIELDS = ('t', 'x', 'eta', 'flux', 'h')
+FIELD_DEPTH = 3.5                                                        # still-water depth of the lidar line at Duck (m)
 
 
 def load_waves(path):
@@ -45,6 +49,17 @@ def load_waves(path):
         w['label'] = '%s_w%05d_%s' % (meta['run'], meta['wave'], meta['group'])
         waves.append(w)
     return waves
+
+
+def scaled(w, L):
+    """The same crest with all lengths divided by L, times and velocities by sqrt(L) (Froude scaling, B unchanged)."""
+    T = L ** 0.5
+    by = dict(t=T, x=L, eta=L, H=L, C=T, u_pot=T, u_model=T, u_alpha=T, u_bar=T, nubrk=L ** 1.5, dyn=L)
+    m = dict(w['meta'])
+    for k, f in (('depth', L), ('height', L), ('Hs', L), ('dx', L), ('x_lo', L), ('x_hi', L), ('x_ref', L), ('t_ref', T), ('Tp', T), ('c_ref', T)):
+        m[k] = m[k] / f
+    return dict(w, t=w['t'] / T, x=w['x'] / L, eta=w['eta'] / L, flux=w['flux'] / L ** 1.5, h=w['h'] / L, meta=m,
+                crest={k: v / by[k] for k, v in w['crest'].items()})
 
 
 def scans_at_rate(t, rate):
@@ -79,24 +94,28 @@ def observe(w, sampling, seed, spacing=0.05, noise=0.005, gap_params=(0.1, 0.12)
 
 def fit_one(w, sampling, a):
     import pinn_potential as pp
-    m, c = w['meta'], w['crest']
-    x_obs, t_obs, e_obs, scans = observe(w, sampling, a.seed, gap_params=tuple(a.gap_params))
-    t0 = float(w['t'][0])                                                # times from the start of the window
-    ts = w['t'][scans] - t0
+    L = 1.0 if a.no_scaling else float(w['meta'].get('scale', w['meta']['depth'] / FIELD_DEPTH))
+    T = L ** 0.5
+    f = scaled(w, L)                                                     # the crest at the depth of the field site
+    m, c = f['meta'], f['crest']
+    x_obs, t_obs, e_obs, scans = observe(f, sampling, a.seed, gap_params=tuple(a.gap_params))
+    t0 = float(f['t'][0])                                                # times from the start of the window
+    ts = f['t'][scans] - t0
     dt = float(np.median(np.diff(ts)))
     cw = 2 * max(2, int(round(0.58 / dt))) + 1                           # about 1.2 s, as the seven scans of the field runs
     cfg = pp.Config(steps_eta=a.steps // 5, steps_phi=2 * a.steps // 5, steps_joint=2 * a.steps // 5, seed=a.seed,
                     log_every=max(a.steps // 10, 1), steps_lbfgs=a.lbfgs, lbfgs_rounds=a.lbfgs_rounds, lbfgs_batch=4.0,
-                    crest_focus=0.5, tol_data=a.tol_data, sigma_eta=(a.sigma_eta_x, 1.0))
-    print('%s, %s: %d points in %d scans over %.1f s, window %.1f m, depth %.2f m, H/h %.2f, %d scans in the fit for C'
-          % (w['label'], sampling, x_obs.size, scans.size, ts[-1], m['x_hi'] - m['x_lo'], m['depth'], m['gamma'], cw))
+                    crest_focus=0.5, tol_data=a.tol_data, tol_dyn=a.tol_dyn, sigma_eta=(a.sigma_eta_x, 1.0))
+    print('%s, %s: still depth %.2f m scaled to %.2f m, %d points in %d scans over %.1f s, window %.1f m, H/h %.2f, %d scans in the fit for C'
+          % (w['label'], sampling, w['meta']['depth'], m['depth'], x_obs.size, scans.size, ts[-1], m['x_hi'] - m['x_lo'], m['gamma'], cw))
     tic = time.time()
-    model = pp.fit(x_obs, t_obs - t0, e_obs, w['x'].astype('f8'), w['h'].astype('f8'), cfg, crest_track=(w['t'] - t0, c['x']))
+    model = pp.fit(x_obs, t_obs - t0, e_obs, f['x'].astype('f8'), f['h'].astype('f8'), cfg, crest_track=(f['t'] - t0, c['x']))
     seconds = time.time() - tic
-    guess = np.interp(ts, (w['t'] - t0)[np.isfinite(c['x'])], c['x'][np.isfinite(c['x'])])
+    known = np.isfinite(c['x'])
+    guess = np.interp(ts, (f['t'] - t0)[known], c['x'][known])
     k = pp.crest_kinematics(model, ts, guess, c_window=cw)
     # velocity at the reference level of the model and averaged over the depth, under the reconstructed crest
-    h = np.interp(k['xc'], w['x'], w['h'])
+    h = np.interp(k['xc'], f['x'], f['h'])
     za = -0.531 * h + 0.469 * k['eta_c']
     ua, ub = np.full(ts.size, np.nan), np.full(ts.size, np.nan)
     ok = np.isfinite(k['xc'])
@@ -108,15 +127,18 @@ def fit_one(w, sampling, a):
     n = ts.size
     edge = (k['xc'] - m['x_lo'] < a.edge) | (m['x_hi'] - k['xc'] < a.edge)
     one_sided = (np.arange(n) < hw) | (np.arange(n) > n - 1 - hw)
-    before = w['t'][scans] <= m['t_ref'] + 1e-3
-    true = {q_: c[q_][scans] for q_ in c}
+    # back to the size of the simulation
+    t_run, t_ref = w['t'][scans], w['meta']['t_ref']
+    before = t_run <= t_ref + 1e-3
+    true = {q_: v[scans] for q_, v in w['crest'].items()}
+    xc, ec, uc, C = k['xc'] * L, k['eta_c'] * L, k['u'] * T, k['C'] * T
     good = ~edge & ~one_sided & np.isfinite(k['B']) & np.isfinite(true['u_pot']) & np.isfinite(true['C'])
     # the last scans before the reference time lie at the time edge of the fit; those with a one-sided fit for C are
     # flagged, as in the field runs
-    out = dict(label=w['label'], sampling=sampling, meta=m, seconds=seconds, args=vars(a), scans=int(n), c_window=cw, points=int(x_obs.size),
-               t=(w['t'][scans]).tolist(), before=before.tolist(), good=good.tolist(),
-               x=k['xc'].tolist(), eta=k['eta_c'].tolist(), u=k['u'].tolist(), C=k['C'].tolist(), B=k['B'].tolist(),
-               u_alpha=ua.tolist(), u_bar=ub.tolist(), true={q_: v.tolist() for q_, v in true.items()},
+    out = dict(label=w['label'], sampling=sampling, meta=w['meta'], scale=L, seconds=seconds, args=vars(a), scans=int(n), c_window=cw,
+               points=int(x_obs.size), t=t_run.tolist(), before=before.tolist(), good=good.tolist(),
+               x=xc.tolist(), eta=ec.tolist(), u=uc.tolist(), C=C.tolist(), B=k['B'].tolist(),
+               u_alpha=(ua * T).tolist(), u_bar=(ub * T).tolist(), true={q_: v.tolist() for q_, v in true.items()},
                final_losses=model.history[-1, 2:].tolist(), final_losses_crest=model.final_crest)
     os.makedirs(a.outdir, exist_ok=True)
     name = os.path.join(a.outdir, '%s_%s.json' % (w['label'], sampling))
@@ -125,7 +147,7 @@ def fit_one(w, sampling, a):
     for i in range(n):
         tb = true['u_pot'][i] / true['C'][i]
         print('  %8.2f  %8.2f  %5.2f (%5.2f)  %6.2f (%5.2f)  %6.3f (%5.3f)  %s'
-              % (w['t'][scans[i]] - m['t_ref'], k['xc'][i] - true['x'][i], k['C'][i], true['C'][i], k['u'][i], true['u_pot'][i], k['B'][i], tb,
+              % (t_run[i] - t_ref, xc[i] - true['x'][i], C[i], true['C'][i], uc[i], true['u_pot'][i], k['B'][i], tb,
                  '' if good[i] and before[i] else ('after' if not before[i] else ('edge' if edge[i] else 'time edge'))))
     r = row_of(out)
     if r['n'] > 0:
@@ -145,6 +167,8 @@ def row_of(r):
     out = dict(label=r['label'], sampling=r['sampling'], run=m['run'], group=m['group'], pair=m.get('pair', ''), depth=m['depth'], gamma=m['gamma'],
                Hs=m['Hs'], Tp=m['Tp'], dx=m['dx'], n=int(g.sum()), seconds=round(r['seconds'], 1))
     nan = float('nan')
+    late = np.array(r['before'], bool) & (np.array(r['t'], float) >= m['t_ref'] - 1.0) & np.isfinite(tr.get('dyn', np.full(g.size, nan)))
+    out['misfit'] = float(100 * np.median(tr['dyn'][late]) / (9.81 * m['height'])) if late.any() else nan      # % of g H, last second
     keys = ('B_max', 'B_max_true', 'B_max_true_model', 'B_last', 'B_last_true', 't_last', 'err_u', 'err_C', 'err_B', 'err_u_alpha', 'err_u_bar', 'Bbar_max', 'Bbar_max_true')
     out.update({k: nan for k in keys})
     if g.any():
@@ -181,17 +205,27 @@ def summarize(outdir):
         wr.writeheader()
         wr.writerows(rows)
     print('\n%d fits in %s' % (len(rows), out))
-    print(' sampling   fits   error of u_c   of C    of the depth-averaged velocity    error of B: median (10-90%)      AUC of B_max, network   true')
-    for s in sorted({r['sampling'] for r in rows}):
-        g = [r for r in rows if r['sampling'] == s and r['n'] > 0]
-        if not g:
-            continue
-        col = lambda k: np.array([r[k] for r in g], float)               # noqa: E731
-        on, off = np.array([r['group'] == 'onset' for r in g]), np.array([r['group'] == 'steep' for r in g])
-        e = col('err_B')
-        print(' %-8s  %5d     %+5.1f%%      %+5.1f%%            %+5.1f%%                   %+.3f (%+.3f to %+.3f)           %.2f                %.2f'
-              % (s, len(g), 100 * np.median(col('err_u')), 100 * np.median(col('err_C')), 100 * np.median(col('err_u_bar')), np.median(e),
-                 np.percentile(e, 10), np.percentile(e, 90), roc(col('B_max')[on], col('B_max')[off]), roc(col('B_max_true')[on], col('B_max_true')[off])))
+    print('\n                        median error                              largest B before the reference time, median')
+    print(' sampling  group  fits     u_c       C    depth-averaged u     network   known   difference (10% to 90%)     fit   surface')
+    res = ('res_data', 'res_laplace', 'res_kin', 'res_dyn', 'res_bed')
+    for samp in sorted({r['sampling'] for r in rows}):
+        g = [r for r in rows if r['sampling'] == samp and r['n'] > 0]
+        for group in ('steep', 'onset', 'sharp'):
+            q = [r for r in g if r['group'] == group]
+            if not q:
+                continue
+            med = lambda k: float(np.median([r[k] for r in q]))          # noqa: E731
+            d = np.array([r['B_max'] - r['B_max_true'] for r in q])
+            print(' %-8s  %-5s  %4d   %+5.1f%%   %+5.1f%%       %+5.1f%%          %.3f    %.3f   %+.3f (%+.3f to %+.3f)      %5.1f   %4.1f%%'
+                  % (samp, group, len(q), 100 * med('err_u'), 100 * med('err_C'), 100 * med('err_u_bar'), med('B_max'), med('B_max_true'),
+                     np.median(d), np.percentile(d, 10), np.percentile(d, 90), float(np.median([sum(r[k] for k in res) for r in q])), med('misfit')))
+        on, off = [[r for r in g if r['group'] == k] for k in ('onset', 'steep')]
+        a_net, a_true = [roc([r[k] for r in on], [r[k] for r in off]) for k in ('B_max', 'B_max_true')]
+        if np.isfinite(a_net):
+            print(' %-8s  AUC of the largest B, crests with a model onset against steep crests without: network %.2f, known %.2f' % (samp, a_net, a_true))
+    print('\nfit: sum of the losses near the crest relative to their tolerances, about 1 to 2 when a potential flow fits the surface.\n'
+          'surface: how far the surface of the model itself is from that of an exact potential flow (misfit of the dynamic surface\n'
+          'condition over the last second, in % of g H). Where it is large, the network and the known value cannot agree.')
     return rows
 
 
@@ -205,13 +239,15 @@ def main():
     ap.add_argument('--lbfgs', type=int, default=800)
     ap.add_argument('--lbfgs-rounds', type=int, default=4)
     ap.add_argument('--tol-data', type=float, default=0.01)
+    ap.add_argument('--tol-dyn', type=float, default=0.1, help='tolerance of the dynamic surface condition (m2/s2)')
     ap.add_argument('--sigma-eta-x', type=float, default=3.0)
-    ap.add_argument('--edge', type=float, default=4.0, help='crest closer than this to the end of the window is flagged (m)')
+    ap.add_argument('--no-scaling', action='store_true', help='fit in the size of the simulation instead of scaling to 3.5 m of water')
+    ap.add_argument('--edge', type=float, default=4.0, help='crest closer than this to the end of the window is flagged (m, at 3.5 m depth)')
     ap.add_argument('--gap-params', type=float, nargs=2, default=[0.1, 0.12],
                     help='mean length of the patches with returns and of the gaps (m); the default leaves about 55%% of the '
                          'points, as near the crests in the field')
     ap.add_argument('--seed', type=int, default=0)
-    ap.add_argument('--timeout', type=float, default=7200, help='kill a fit that runs longer than this (s)')
+    ap.add_argument('--timeout', type=float, default=3600, help='kill a fit that runs longer than this (s)')
     ap.add_argument('--retries', type=int, default=2, help='retry a fit that crashes within a minute (a GPU driver fault)')
     ap.add_argument('--stop-after', type=int, default=5, help='stop after this many fits in a row fail')
     ap.add_argument('--summary-only', action='store_true')
@@ -235,8 +271,8 @@ def main():
     todo = [(i, s) for i, s in jobs if not os.path.exists(os.path.join(a.outdir, name(i, s) + '.json'))]
     print('%d crests, %d fits in the list, %d already done, %d to run -> %s' % (len(waves), len(jobs), len(jobs) - len(todo), len(todo), a.outdir), flush=True)
     passed = ['--outdir', a.outdir, '--steps', str(a.steps), '--lbfgs', str(a.lbfgs), '--lbfgs-rounds', str(a.lbfgs_rounds),
-              '--tol-data', str(a.tol_data), '--sigma-eta-x', str(a.sigma_eta_x), '--edge', str(a.edge), '--seed', str(a.seed),
-              '--gap-params'] + [str(g) for g in a.gap_params]
+              '--tol-data', str(a.tol_data), '--tol-dyn', str(a.tol_dyn), '--sigma-eta-x', str(a.sigma_eta_x), '--edge', str(a.edge), '--seed', str(a.seed),
+              '--gap-params'] + [str(g) for g in a.gap_params] + (['--no-scaling'] if a.no_scaling else [])
     tic, fails = time.time(), 0
     for n, (i, s) in enumerate(todo, 1):
         cmd = [sys.executable, '-u', os.path.abspath(__file__), a.waves, '--one', str(i), '--sampling', s] + passed

@@ -82,6 +82,7 @@ python pinn/run_funwave_waves.py funwave_waves.npz --outdir runs/funwave   # fit
 | `pinn/summarise_funwave_b.py` | Summary and figure of a set of runs analysed with `funwave_b.py` |
 | `pinn/crest_potential.py` | Crest velocity of the irrotational flow with a given surface and volume flux |
 | `pinn/funwave_export_pinn.py`, `run_funwave_waves.py` | FUNWAVE crests with known velocity as test cases for the PINN; the fits and their comparison |
+| `pinn/plot_funwave_finer.py` | Figure of the finer grids and of single crests, known against reconstructed |
 | `pinn/funwave_repeat.py`, `funwave/` | Repeats of stored FUNWAVE runs, on the same or a finer grid, with the velocity written out; two small patches of the model |
 | `pinn/inspect_funwave_data.py`, `inspect_funwave_nc.py`, `funwave_extract_sample.py` | Inventory of a folder of FUNWAVE runs, NetCDF headers, small samples |
 | `pinn/funwave_profile_check.py` | FUNWAVE's quadratic velocity profile applied to exact steady waves |

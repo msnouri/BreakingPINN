@@ -340,34 +340,59 @@ wave has at H/d near 0.6, where its B is 0.56. The exact wave reaches the value 
 
 ## Test cases for the PINN
 
-`funwave_export_pinn.py` cuts windows around single crests, like the lidar line of the field data: 40 m long, up to
-5 s long, ending shortly after a reference time. From each run it takes
+`funwave_export_pinn.py` cuts windows around single crests that end shortly after a reference time. From each run it
+takes
 
 - crests with a model onset, drawn at random (`onset`), up to the onset,
 - for each of them a crest of the same run that never gets the breaking viscosity, with the same wave height over
   depth within 0.06 (`steep`), up to its largest height over depth,
 - the crest with the largest B at its model onset (`sharp`).
 
-The file holds the surface on the model's own cells and output times, the depth, the flux, and at every output the
-crest position, C and the crest velocity of the irrotational flow, of the quadratic profile, at z_alpha and averaged
-over the depth. The network gets the surface and the depth only. The irrotational value is the answer it should give,
-because it solves for the same flow.
+The window is the one of the field runs at Duck, 40 m and up to 5 s in 3.5 m of water, scaled to the depth under the
+crest (lengths with the depth, times with its square root), so it is 11.4 depths long for every crest. The file holds
+the surface on the model's own cells and output times, the depth, the flux, and at every output the crest position, C
+and the crest velocity of the irrotational flow, of the quadratic profile, at z_alpha and averaged over the depth. The
+network gets the surface and the depth only. The irrotational value is the answer it should give, because it solves
+for the same flow.
 
-`run_funwave_waves.py` fits the PINN with the settings of the field runs to the full surface (every output, a point
-every 5 cm, no noise) and to a lidar-like sample of it (5.17 scans per second, clustered gaps that leave about 55% of
-the points, 5 mm of noise), and compares u_c, C and B with the known values.
+`run_funwave_waves.py` scales every crest to 3.5 m of water in the same way (Froude scaling, which leaves B
+unchanged) and fits the PINN with the settings of the field runs, so the window, the scan rate, the gaps, the noise and
+the tolerances mean the same as at Duck. It uses the full surface (every output, a point every 5 cm, no noise) and a
+lidar-like sample of it (5.17 scans per second, clustered gaps that leave about 55% of the points, 5 mm of noise), and
+compares u_c, C and B with the known values.
 
 The finer repeats of trials 152 (DX 0.33 m) and 256 (DX 0.65 m), written out at 20 Hz, gave a first file of 32 crests
-with a known largest B of 0.20 to 0.92. The velocity at z_alpha rebuilt from the surface agrees with the one the model
-wrote out to 0.008 m/s rms at the crests of the first 24 of them (median velocity 1.5 m/s).
+in 1.6 to 8.0 m of water with a known largest B of 0.20 to 0.79. At these crests the velocity at z_alpha rebuilt from
+the surface agrees with the one the model wrote out to 0.008 m/s rms (median velocity 1.7 m/s).
 
-First fits (one processor core, 18 min each), one crest of trial 152 with H/h = 0.75 whose known B rises from 0.22 to
-0.64 in five seconds:
+**The model's surface is not that of an exact potential flow.** An irrotational flow satisfies
+phi_t + (u^2 + w^2) / 2 + g eta = f(t) along its surface. The flow beneath a surface of the model is already fixed by the
+surface and its flux, so this condition is a check and not an input. At the 32 crests it is missed by 0.6 to 5.5% of g H
+in the last second before the reference time (median 2.6%, column `dyn`). For exact steady waves sampled in the same way
+the misfit is 0.03% at B = 0.56 and 0.5% at B = 0.75. FUNWAVE-TVD solves approximate equations, and the network enforces
+the exact condition with a tolerance of 0.1 m2/s2 (`--tol-dyn`). The misfit, scaled to 3.5 m of water, is 0.09 to 1.0
+m2/s2. So the network and the model cannot agree exactly, least of all near the threshold. A solver of the exact
+equations (the synthetic twin) does not have this limit. The output of the stored runs, every 0.15 s, is too coarse to
+measure the misfit: the same two exact waves then return 1.1% and 5.3%.
 
-| sampling | largest B before the reference time, network | known | median error of u_c | of C | of the depth-averaged velocity |
-|---|---|---|---|---|---|
-| full | 0.610 | 0.639 | +1.7% | 0.0% | +1.3% |
-| lidar | 0.617 | 0.638 | +1.8% | -0.5% | +1.0% |
+First fits, with the lidar-like sample (one processor core, 17 min each), of two of the sharpest crests of the finer runs:
+
+| crest | depth | known B over the record | rms error of B | largest B, network | known | median error of u_c | of C | of the depth-averaged velocity | residual of the fit |
+|---|---|---|---|---|---|---|---|---|---|
+| trial 152, 2817 | 2.75 m | 0.41 to 0.67 | 0.02 | 0.672 | 0.670 | +2.8% | -0.3% | -2.1% | 2.6 |
+| trial 256, 702 | 7.95 m | 0.36 to 0.72 | 0.02 | 0.738 | 0.719 | +1.7% | +0.9% | -11.1% | 8.8 |
+
+![finer grids and first fits](funwave_finer_grids.png)
+
+B at the model onset on finer grids (a), and B(t) of the two crests, known and from the network (b).
+
+The records end 0.15 and 0.24 s before the model onset, because C needs scans on both sides. The known B reaches 0.74 at
+the onset of the first crest, so the last rise is not tested here. Two crests are not a result. The batch of all 32 with
+`full`, `lidar`, `lidar10` and `lidar20` is.
+
+The window has to be scaled to the depth. With 40 m at any depth, the crest in 7.95 m of water had a window of five depths,
+the residual of its fit was 24.6 instead of 8.8, and the depth-averaged velocity came out 25% too low.
+
 ## Running it
 
 ```bash
@@ -378,6 +403,7 @@ python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test.csv
 # test cases for the PINN: ten resolved runs, plus the inputs of ten runs without breaking for repeats
 python3 pinn/funwave_export_pinn.py /media/msnouri/Expansion/Ryan              # writes ~/funwave_pinn
 python pinn/run_funwave_waves.py funwave_waves.npz --outdir runs/funwave       # on the computer with the GPU
+python pinn/plot_funwave_finer.py docs/grid_test.csv RESULT.json RESULT.json --out docs/funwave_finer_grids.png
 ```
 
 The script reads one row of each NetCDF file and writes to `~/funwave_B` (never into the folder it reads):

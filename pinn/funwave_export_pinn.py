@@ -8,8 +8,10 @@ onset (the first output with breaking viscosity on the front of the crest); for 
 run that never gets the viscosity but reaches the same wave height over depth; and the crest with the largest B at its
 model onset ("sharp"). It writes two files into ~/funwave_pinn:
 
-    funwave_waves.npz    the surface in a 40-m window around each crest for up to 5 s before the onset, with the known
-                         crest velocity, crest speed and B. This is the input of run_funwave_waves.py.
+    funwave_waves.npz    the surface in a window around each crest up to the onset, with the known crest velocity,
+                         crest speed and B. This is the input of run_funwave_waves.py. The window is the one of the
+                         field runs at Duck, 40 m and up to 5 s in 3.5 m of water, scaled to the depth under the crest
+                         (lengths with the depth, times with its square root).
     funwave_inputs.npz   settings, depth and wavemaker components of the ten runs and of ten runs without any
                          breaking away from the shoreline, so that they can be repeated with funwave_repeat.py.
 
@@ -21,6 +23,12 @@ The velocities of each crest, all from the stored surface (the runs did not stor
     u_model  velocity at the crest from the quadratic profile of FUNWAVE-TVD (trusted for moderate steepness only)
     u_alpha  the model's own velocity, at z = -0.531 h + 0.469 eta
     u_bar    depth-averaged velocity, from the volume balance alone
+and
+    dyn      how far the model's surface is from that of an exact potential flow: rms residual of the dynamic surface
+             condition within one depth of the crest (m2/s2). FUNWAVE-TVD solves approximate equations and the network the
+             exact ones, so the two can agree only as far as this misfit allows. The time step of the stored output (0.15 s)
+             limits this measure: for exact steady waves it returns about 1% of g H at B = 0.56 and 4 to 5% at B = 0.75
+             (0.03% and 0.5% with output at 20 Hz on a grid of a ninth of the depth).
 """
 import argparse
 import json
@@ -42,7 +50,8 @@ RESOLVED = ('exp2_tri_04454', 'junio2_tri_06107', 'junio2_tri_05525', 'exp2_tri_
 # no model onset at all, spread over the range of wave height over grid size, and cheap to repeat on a finer grid
 QUIET = ('junio2_tri_05660', 'junio_tri_04488', 'exp2_tri_03536', 'exp2_tri_02023', 'junio2_tri_09054',
          'exp2_tri_02363', 'junio2_tri_09184', 'junio_tri_04726', 'junio2_tri_04285', 'junio_tri_04825')
-CREST_COLUMNS = ('t', 'x', 'eta', 'H', 'C', 'u_pot', 'u_model', 'u_alpha', 'u_bar', 'nubrk')
+FIELD_DEPTH = 3.5                                                        # still-water depth of the lidar line at Duck (m)
+CREST_COLUMNS = ('t', 'x', 'eta', 'H', 'C', 'u_pot', 'u_model', 'u_alpha', 'u_bar', 'nubrk', 'dyn')
 
 
 def nc_path(root, label):
@@ -115,7 +124,8 @@ def cut_wave(run, track_t, track_x, t_ref, wk_end, length=40.0, ahead=8.0, lead_
              min_lead=2.0, min_length=28.0, min_water=0.25, c_time=0.58):
     """The window of one crest: surface on the model's own cells and output times, flux, depth, and the crest quantities.
 
-    Returns None when the window would leave the water or the crest was not followed for min_lead seconds."""
+    The lengths and times of the window are for FIELD_DEPTH and are scaled to the depth under the crest at t_ref.
+    Returns None when the window would leave the water or the crest was not followed for long enough."""
     a = run['attrs']
     t, x, h = run['t'], np.asarray(run['x'], 'f8'), np.asarray(run['depth'], 'f8')
     dx = float(a['DX'])
@@ -127,7 +137,13 @@ def cut_wave(run, track_t, track_x, t_ref, wk_end, length=40.0, ahead=8.0, lead_
     if not c > 0.5:
         return None
     x_ref = float(np.interp(t_ref, track_t, track_x))
-    lead = min(lead_max, max(0.5 * float(a['PeakPeriod']), 3.0), path_max / c, t_ref - track_t[0])
+    scale = float(np.interp(x_ref, x, h)) / FIELD_DEPTH
+    if not scale > 0.1:
+        return None
+    root = scale ** 0.5
+    length, ahead, path_max, min_length = length * scale, ahead * scale, path_max * scale, min_length * scale
+    lead_max, pad, min_lead, c_time = lead_max * root, pad * root, min_lead * root, c_time * root
+    lead = min(lead_max, max(0.5 * float(a['PeakPeriod']), 3.0 * root), path_max / c, t_ref - track_t[0])
     if lead < min_lead:
         return None
     k0, k1 = int(np.searchsorted(t, t_ref - lead - 1e-6)), int(np.searchsorted(t, min(t_ref + pad, track_t[-1]) + 1e-6))
@@ -144,7 +160,7 @@ def cut_wave(run, track_t, track_x, t_ref, wk_end, length=40.0, ahead=8.0, lead_
     x_wet = x[dry[0]] - dx if dry.size else x[-1]
     x_hi = min(x_ref + ahead + c * pad, x_wet)
     x_lo = max(x_hi - length, wk_end + 2 * dx)
-    if x_hi - x_ref < 5.0 or x_hi - x_lo < min_length:
+    if x_hi - x_ref < 5.0 * scale or x_hi - x_lo < min_length:
         return None
 
     i_a = max(0, int(np.searchsorted(x, x_lo)) - 45)
@@ -181,6 +197,9 @@ def cut_wave(run, track_t, track_x, t_ref, wk_end, length=40.0, ahead=8.0, lead_
     C[good] = fb.crest_speed(ts[good], xc[good], half=half)
     n_out = k1 - k0
     crest = np.full((n_out, len(CREST_COLUMNS)), np.nan)
+    fluxes = [CubicSpline(xf[:n_in], P[k, :n_in]) for k in range(m)]
+    lim = (xs[0] + 2 * dx, x_max)
+    flows = [cp.surface_flow(splines[k], fluxes[k], bed, xc[k], width=4.0, limits=lim) if good[k] else None for k in range(m)]
     nub = None if run.get('nubrk') is None else np.asarray(run['nubrk'][k0:k1], 'f4')[:, i_a:]
     for r in range(n_out):
         k = r + k0 - q0
@@ -193,14 +212,15 @@ def cut_wave(run, track_t, track_x, t_ref, wk_end, length=40.0, ahead=8.0, lead_
         def par(F):                                                      # parabola through three cells, as in funwave_b.py
             return F[k, i] + 0.5 * off * (F[k, i + 1] - F[k, i - 1]) + 0.5 * off * off * (F[k, i - 1] - 2 * F[k, i] + F[k, i + 1])
 
-        F = CubicSpline(xf[:n_in], P[k, :n_in])
         H = float(bed(xc[k]) + ec[k])
-        up = cp.crest_velocity(splines[k], F, bed, xc[k], width=4.0, limits=(xs[0] + 2 * dx, x_max))
+        up = flows[k]['u_crest'] if flows[k] is not None else np.nan
+        misfit = cp.dynamic_misfit(ts, flows, splines, fluxes, k, xc[k], float(bed(xc[k])))
         front = slice(i - 1, min(i + max(3, int(12.0 / dx)), xs.size))
-        crest[r] = (ts[k], xc[k], ec[k], H, C[k], up, par(us), par(u), float(F(xc[k])) / H, float(nub[r, front].max()) if nub is not None else np.nan)
+        crest[r] = (ts[k], xc[k], ec[k], H, C[k], up, par(us), par(u), float(fluxes[k](xc[k])) / H,
+                    float(nub[r, front].max()) if nub is not None else np.nan, misfit)
     sel = (xs >= x_lo - 3 * dx) & (xs <= x_hi + 3 * dx)
     return dict(t=ts[inside], x=xs[sel], eta=eta[inside][:, sel].astype('f4'), flux=P[inside][:, sel].astype('f4'), h=hs[sel],
-                crest=crest, x_lo=float(x_lo), x_hi=float(x_hi), x_ref=x_ref, c_ref=c)
+                crest=crest, x_lo=float(x_lo), x_hi=float(x_hi), x_ref=x_ref, c_ref=c, scale=scale)
 
 
 def waves_of_run(run, label, pairs, rng, wk_end=None, coarse=1, sharp=0):
@@ -223,7 +243,7 @@ def waves_of_run(run, label, pairs, rng, wk_end=None, coarse=1, sharp=0):
         if cut is not None:
             cut['meta'] = dict(run=label, wave=int(w['wave']), group=group, t_ref=float(w['t_ref']), depth=float(w['depth']), height=float(w['height']),
                                gamma=float(w['gamma']), Hs=float(a.get('Hs', np.nan)), Tp=float(a['PeakPeriod']), dx=float(a['DX']),
-                               x_lo=cut.pop('x_lo'), x_hi=cut.pop('x_hi'), x_ref=cut.pop('x_ref'), c_ref=cut.pop('c_ref'))
+                               x_lo=cut.pop('x_lo'), x_hi=cut.pop('x_hi'), x_ref=cut.pop('x_ref'), c_ref=cut.pop('c_ref'), scale=cut.pop('scale'))
         return cut
 
     out = []
@@ -336,9 +356,10 @@ def main():
         sys.exit('no crests taken')
     f_w = os.path.join(outdir, 'funwave_waves.npz')
     print('\n%d crests written to %s (%.1f MB)' % (len(waves), f_w, os.path.getsize(f_w) / 1e6))
-    print('\n group   crests   B at the last output before the reference time (irrotational flow with this surface): 25%, median, 75%')
+    print('\n                  B at the last output before the reference time            misfit of the surface to the exact dynamic')
+    print(' group   crests   (irrotational flow with this surface): 25%, median, 75%    condition, last second, in % of g H: median')
     for g in ('onset', 'steep', 'sharp'):
-        v = []
+        v, d = [], []
         for w in waves:
             if w['meta']['group'] != g:
                 continue
@@ -347,8 +368,12 @@ def main():
             if ok.any():
                 j = np.nonzero(ok)[0][-1]
                 v.append(c['u_pot'][j] / c['C'][j])
+                q = c['dyn'][ok & (c['t'] >= w['meta']['t_ref'] - 1.0)]
+                if np.isfinite(q).any():
+                    d.append(100 * np.nanmedian(q) / (fb.GRAV * w['meta']['height']))
         if v:
-            print(' %-6s  %5d    %s' % (g, len(v), '  '.join('%.3f' % q for q in np.percentile(v, [25, 50, 75]))))
+            print(' %-6s  %5d    %s                                       %s'
+                  % (g, len(v), '  '.join('%.3f' % q for q in np.percentile(v, [25, 50, 75])), '%.1f' % np.median(d) if d else '-'))
     print('\nCopy funwave_waves.npz to the computer with the GPU, and upload both files to the chat.')
 
 

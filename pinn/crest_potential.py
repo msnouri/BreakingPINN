@@ -98,21 +98,15 @@ class Solver:
 _DEFAULT = {}
 
 
-def crest_velocity(eta, flux, h, xc, width=4.0, limits=None, solver=None, profile=False):
-    """Horizontal velocity at the surface at xc (the crest) of the irrotational flow with this surface and flux.
-
-    eta, flux, h: splines (anything callable as f(x, derivative)) of the surface, the volume flux and the still depth.
-    width: half width of the domain in units of the depth under the crest. limits: (x0, x1) it may not leave.
-    profile: also return (z, u) under the crest."""
-    sol = solver or _DEFAULT.setdefault('s', Solver())
+def _solve_around(eta, flux, h, xc, width, limits, sol):
+    """The flow around xc: (x, surface, still depth, surface slope, psi) at the points of the solver, or None."""
     H0 = float(h(xc) + eta(xc))
     L = width * H0
     if limits is not None:
         L = min(L, xc - limits[0], limits[1] - xc)
-    none = (np.nan, None) if profile else np.nan
     for _ in range(4):
         if not L > 1.0 * H0:                                       # too close to the shoreline or to the end of the data
-            return none
+            return None
         x = xc + L * sol.X
         e, d = eta(x), h(x)
         thin = d + e < 0.1 * H0
@@ -120,14 +114,62 @@ def crest_velocity(eta, flux, h, xc, width=4.0, limits=None, solver=None, profil
             break
         L = 0.95 * float(np.abs(x[thin] - xc).min())               # end the domain before the water gets thin
     else:
-        return none
+        return None
     ex, exx, dx, dxx = eta(x, 1), eta(x, 2), h(x, 1), h(x, 2)
-    psi = sol.solve(e, ex, exx, d, dx, dxx, flux(x), L)
+    return x, e, d, ex, sol.solve(e, ex, exx, d, dx, dxx, flux(x), L)
+
+
+def crest_velocity(eta, flux, h, xc, width=4.0, limits=None, solver=None, profile=False):
+    """Horizontal velocity at the surface at xc (the crest) of the irrotational flow with this surface and flux.
+
+    eta, flux, h: splines (anything callable as f(x, derivative)) of the surface, the volume flux and the still depth.
+    width: half width of the domain in units of the depth under the crest. limits: (x0, x1) it may not leave.
+    profile: also return (z, u) under the crest."""
+    sol = solver or _DEFAULT.setdefault('s', Solver())
+    r = _solve_around(eta, flux, h, xc, width, limits, sol)
+    if r is None:
+        return (np.nan, None) if profile else np.nan
+    _, e, d, _, psi = r
     i = sol.nx // 2
     us = sol.D @ psi[i] / (d[i] + e[i])
     if profile:
         return float(us[0]), (-d[i] + sol.s * (d[i] + e[i]), us)
     return float(us[0])
+
+
+def surface_flow(eta, flux, h, xc, width=4.0, limits=None, solver=None):
+    """The same flow along the surface around xc: dict of splines u, w and phi (surface potential, up to a constant)
+    and the ends x0, x1 of the domain. None near the shoreline."""
+    sol = solver or _DEFAULT.setdefault('s', Solver())
+    r = _solve_around(eta, flux, h, xc, width, limits, sol)
+    if r is None:
+        return None
+    x, e, d, ex, psi = r
+    us = psi @ sol.D[0] / (d + e)
+    ws = us * ex - flux(x, 1)                                      # kinematic condition: w = eta_t + u eta_x, eta_t = -P_x
+    return dict(u=CubicSpline(x, us), w=CubicSpline(x, ws), phi=CubicSpline(x, us + ws * ex).antiderivative(), x0=x[0], x1=x[-1],
+                u_crest=float(us[sol.nx // 2]))
+
+
+def dynamic_misfit(t, flows, etas, fluxes, k, xc, reach):
+    """Departure of the flow at output k from the exact dynamic surface condition, rms over xc +- reach (m2/s2).
+
+    A potential flow has phi_t + (u^2 + w^2) / 2 + g eta = f(t) along the surface. The surface and the flux of a run
+    already fix the flow (above), so this condition is not used to find it and measures how far the model's surface is
+    from that of an exact potential flow. flows: results of surface_flow at the outputs t (None where there is none)."""
+    j = np.arange(k - 2, k + 3)
+    if j[0] < 0 or j[-1] >= len(flows) or any(flows[q] is None for q in j):
+        return np.nan
+    a, b = max(flows[q]['x0'] for q in j), min(flows[q]['x1'] for q in j)
+    if xc - reach < a or xc + reach > b:
+        return np.nan
+    x = np.linspace(xc - reach, xc + reach, 81)
+    s = np.asarray(t)[j] - t[k]
+    w = np.linalg.solve(np.vander(s, 5, increasing=True).T, np.array([0.0, 1.0, 0.0, 0.0, 0.0]))    # weights of d/dt at output k
+    phi = np.array([flows[q]['phi'](x) - flows[q]['phi'](x[0]) for q in j])
+    u, v = flows[k]['u'](x), flows[k]['w'](x)
+    r = w @ phi + v * fluxes[k](x, 1) + 0.5 * (u ** 2 + v ** 2) + 9.81 * etas[k](x)                # d(phi_s)/dt = phi_t + w eta_t
+    return float(np.std(r))
 
 
 def smooth_depth(x, depth, scale):
