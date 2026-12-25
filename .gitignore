@@ -1,6 +1,7 @@
 # data and results (not distributed)
 *.mat
 *.csv
+!docs/grid_test_trial152.csv
 runs/
 *_pinn.json
 *_pinn.png

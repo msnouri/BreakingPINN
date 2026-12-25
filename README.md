@@ -49,11 +49,18 @@ The runs store the surface along the whole transect but no velocity. `pinn/funwa
 velocity from the surface alone, using the fact that the model conserves volume exactly and its own relation
 between flux and velocity, follows every crest and returns B. Against repeats of two trials run with velocity
 output, B at the crests is within 0.002 (moderate waves) and 0.013 (very energetic waves) rms of the value from
-the model's own velocity. Method, checks and first results are in `docs/funwave_b.md`.
+the model's own velocity. Method, checks and results are in `docs/funwave_b.md`.
+
+In a random sample of 300 runs, half have no breaking away from the shoreline, because the grid gives less
+than one cell per wave height. Where the model does start its breaking, B is 0.55 in the median, not 0.85,
+and the value follows the number of grid cells per wave height (0.42 below half a cell, 0.86 at four to six
+cells). The model's breaking is a rule on the slope of the front, so these runs cannot test the criterion.
+They can serve as a known-answer test for the network, because the velocity beneath every crest is known.
 
 ```bash
-python3 pinn/funwave_b.py /path/to/runs --sample 300 --jobs 4     # table of waves + one file of crests per run
+python3 pinn/funwave_b.py /path/to/runs --sample 300 --jobs 4     # tables of runs and waves + one file of crests per run
 python3 pinn/plot_funwave_b.py ~/funwave_B exp2_tri_00152 exp2_tri_00256
+python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial152.csv   # summary and figure of the set
 ```
 
 ## Layout
@@ -69,6 +76,7 @@ python3 pinn/plot_funwave_b.py ~/funwave_B exp2_tri_00152 exp2_tri_00256
 | `pinn/bench_high.sh` | Benchmark near the threshold: steady waves with B = 0.75–0.88 |
 | `pinn/plot_breakers.py`, `pinn/figstyle.py` | Field-results figure; common LaTeX figure style |
 | `pinn/funwave_b.py`, `plot_funwave_b.py` | B at every crest of FUNWAVE-TVD runs that saved only the surface; figure |
+| `pinn/summarise_funwave_b.py` | Summary and figure of a set of runs analysed with `funwave_b.py` |
 | `pinn/inspect_funwave_data.py`, `inspect_funwave_nc.py`, `funwave_extract_sample.py` | Inventory of a folder of FUNWAVE runs, NetCDF headers, small samples |
 | `pinn/funwave_profile_check.py` | FUNWAVE's quadratic velocity profile applied to exact steady waves |
 | `matlab/carini_wave_inventory.m` | Inventory of the waves, breaker classes and records before onset |

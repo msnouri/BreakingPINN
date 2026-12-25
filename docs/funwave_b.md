@@ -3,10 +3,11 @@
 Ryan Schanta's FUNWAVE-TVD trials (one-dimensional runs over measured Duck profiles, 16,553 with output) store
 the surface elevation, the wet mask and the breaking viscosity along the whole transect every 0.15 s. They do
 not store the velocity (`U = F` in every file looked at). `pinn/funwave_b.py` rebuilds the model's velocity
-from the surface and returns B = u/C for every crest. This note records the method, the checks and what two
-runs show. All numbers below were computed on 25 Dec 2026 from two of his files (`exp2/tri_00152`,
-`exp2/tri_00256`) and from repeats of those trials made with the public FUNWAVE-TVD source
-(github.com/fengyanshi/FUNWAVE-TVD, commit b4c322e, serial build, single precision).
+from the surface and returns B = u/C for every crest. This note records the method, the checks, what two
+runs show and what a random sample of 300 runs shows. The numbers were computed on 25 Dec 2026 from two of
+his files (`exp2/tri_00152`, `exp2/tri_00256`), from repeats of those trials made with the public FUNWAVE-TVD
+source (github.com/fengyanshi/FUNWAVE-TVD, commit b4c322e, serial build, single precision) and from the
+tables `funwave_b.py` wrote for the sample.
 
 ## Method
 
@@ -158,19 +159,148 @@ DX over the depth at which the waves start to break on the fine grids (1.9 m) is
 256 breaks in 4.7 m of water on the stored grid, where the same DX is 0.28 of the depth, and its B at the
 start, 0.66, matches the middle grid of trial 152. The stored runs therefore resolve the breaking of the
 large waves better than that of the moderate ones. B at the start is still rising at a DX of 0.17 of the
-breaking depth, so a test of B near 0.85 needs a finer grid than that.
+breaking depth. A finer grid would raise it further, but that would not make it the true crest velocity
+(see "The profile at steep crests" below).
+
+## A sample of 300 runs
+
+`funwave_b.py --sample 300` was run on the stored set (seed 0): 71 runs of `exp2`, 74 of `junio` and 155 of
+`junio2`, with Hs 0.22 to 4.54 m, Tp 4.1 to 16.0 s, DX 0.36 to 1.98 m and 161,519 followed crests.
+`summarise_funwave_b.py` prints every number of this section from the two tables and draws the figure.
+
+**The grid of the stored runs.** DX is one seventieth of the peak wavelength at the wavemaker (linear theory
+with Tp and the depth there gives a ratio of 70.9 in the median, 67.9 to 74.7 for 98% of the runs). The number
+of grid cells per significant wave height, Hs/DX, is therefore 70 times the offshore steepness. Its median is
+0.73 (10-90% 0.38 to 1.76), and 204 of the 300 runs have less than one cell per wave height.
+
+**Half of the runs do not break away from the shoreline.** In 154 of the 300 runs the breaking viscosity
+never starts on a followed crest. Crests are followed while the water is deeper than 0.3 m and the nearest
+dry cell is more than five cells away.
+
+| Hs / DX | runs | runs with no start | median share of crests on which it starts |
+|---|---|---|---|
+| below 0.5 | 76 | 65 (86%) | 0% |
+| 0.5 to 0.75 | 78 | 60 (77%) | 0% |
+| 0.75 to 1 | 50 | 23 (46%) | 0.2% |
+| 1 to 1.5 | 54 | 6 (11%) | 4.7% |
+| 1.5 to 2.5 | 34 | 0 | 13.8% |
+| above 2.5 | 8 | 0 | 20.5% |
+
+**B at the start.** The viscosity starts on 7,534 crests (4.7%). Of these, 7,366 have a B in more than 0.3 m
+of still water, from 145 runs.
+
+| velocity taken | B at the start, median (10-90%) |
+|---|---|
+| at z_alpha, the velocity FUNWAVE writes out | 0.34 (0.27 to 0.44) |
+| depth-averaged | 0.36 (0.29 to 0.45) |
+| projected to the surface at the crest | 0.55 (0.38 to 0.69) |
+
+99.4% of the starts are below 0.85 (44 at or above, in 15 runs). The still-water depth at the start is 1.52 m
+in the median (0.77 to 3.22) and the wave height there is 0.67 of the depth. B rises to the start: 0.38,
+0.44 and 0.49 at 2, 1 and 0.5 s before it.
+
+**B at the start follows the grid.**
+
+| wave height at the start / DX | starts | B at the start: 25% | median | 75% | depth-averaged, median | starts below 0.85 |
+|---|---|---|---|---|---|---|
+| 0.2 to 0.5 | 424 | 0.375 | 0.418 | 0.502 | 0.402 | 99.5% |
+| 0.5 to 0.75 | 981 | 0.378 | 0.455 | 0.514 | 0.419 | 99.9% |
+| 0.75 to 1 | 993 | 0.394 | 0.477 | 0.522 | 0.395 | 100% |
+| 1 to 1.5 | 2,146 | 0.474 | 0.544 | 0.576 | 0.353 | 100% |
+| 1.5 to 2 | 1,578 | 0.585 | 0.614 | 0.643 | 0.342 | 99.9% |
+| 2 to 3 | 1,043 | 0.646 | 0.684 | 0.722 | 0.343 | 99.6% |
+| 3 to 4 | 161 | 0.742 | 0.771 | 0.809 | 0.352 | 88.8% |
+| 4 to 6 | 31 | 0.833 | 0.863 | 0.895 | 0.380 | 41.9% |
+
+The rank correlation of B at the start is 0.77 with the wave height over DX, -0.68 with DX over the depth
+and -0.11 with DX alone. At equal depth a finer grid gives a larger B: for starts in 1.5 to 2.5 m of water the
+median is 0.61 for DX below 0.9 m, 0.56 for 0.9 to 1.2 m, 0.54 for 1.2 to 1.4 m and 0.50 for 1.4 to 1.6 m
+(0.52 for the 22 starts with a coarser grid).
+The three grids of trial 152 fall on the same curve (wave height over DX 0.42, 1.98 and 4.0, B 0.46, 0.65 and
+0.77 for the starts in more than 0.3 m of still water, `docs/grid_test_trial152.csv`).
+
+![sample of 300 runs](funwave_b_sample.png)
+
+Share of followed crests on which the breaking viscosity starts against the number of grid cells per
+significant wave height, one point per run (a), and B at each start against the number of grid cells per wave
+height there (b). Line and band are the median and the quartiles, the dotted line the median with the
+depth-averaged velocity, the squares trial 152 on three grids.
+
+**Ranking.** ROC areas for the crests on which the viscosity starts against those on which it never does:
+
+| | ROC area |
+|---|---|
+| largest B up to the start | 0.970 |
+| B 0.5, 1 and 2 s before the start | 0.942, 0.922, 0.891 |
+| largest wave height over depth | 0.925 |
+| FUNWAVE's own test value, d(eta)/dt over sqrt(g H) | 0.990 |
+| largest B, among crests of the same wave height over depth | 0.83 |
+| largest B, among crests of the same wave height over depth and the same DX over depth | 0.66 |
+
+The last two rows use the crests whose largest B is in 0.5 m of still water or more (7,382 against 146,378)
+and compare within bins 0.1 wide of the wave height over depth at that place. Most of the 0.97 says that large
+waves break and small ones do not. The wave height over depth alone reaches 0.93.
+
+**Crests that never break.** 174 of 153,873 reach B = 0.85. Of these, 143 do so in less than 0.5 m of still
+water, at the edge of the swash. In deeper water 31 do.
+
+**Runs that suit a test of the network.** Ten of the 300 runs have 30 starts or more with a median DX over
+depth at the start of 0.35 or less: `exp2_tri_04454`, `junio2_tri_06107`, `junio2_tri_05525`, `exp2_tri_02688`,
+`junio2_tri_03016`, `exp2_tri_00926`, `junio2_tri_08486`, `junio2_tri_09740`, `junio2_tri_04191` and
+`junio2_tri_08782`. The script lists them with their numbers.
+
+## The profile at steep crests
+
+`funwave_profile_check.py` applies FUNWAVE's quadratic profile to exact steady waves (depth 3 m, wavelength
+40 m). It takes the exact velocity at z_alpha, differentiates it on a grid DX and projects it to the crest.
+This is a best case for the profile, because the model is given the exact flow at its own level.
+
+| H/d | exact B | depth-averaged | profile, DX 0.05 m | DX 0.5 m | DX 1 m | largest d(eta)/dt over sqrt(g d) |
+|---|---|---|---|---|---|---|
+| 0.40 | 0.330 | 0.243 | 0.338 | 0.338 | 0.336 | 0.19 |
+| 0.50 | 0.435 | 0.296 | 0.460 | 0.458 | 0.453 | 0.27 |
+| 0.60 | 0.558 | 0.345 | 0.631 | 0.623 | 0.604 | 0.38 |
+| 0.65 | 0.637 | 0.367 | 0.773 | 0.752 | 0.707 | 0.45 |
+| 0.70 | 0.750 | 0.388 | 1.091 | 0.987 | 0.848 | 0.54 |
+| 0.717 | 0.815 | 0.395 | 1.364 | 1.142 | 0.905 | 0.64 |
+| 0.723 | 0.849 | 0.397 | 1.522 | 1.220 | 0.925 | 0.72 |
+
+Up to H/d = 0.5 the profile is within 0.03 of the exact B and changes by 0.007 or less between DX 0.05 m and
+1 m. Near the threshold it overshoots and depends strongly on the grid: 0.93 at DX 1 m and 1.52 at DX 0.05 m
+for an exact B of 0.849. The surface velocity of the model at a steep crest is therefore not a measure of the
+true crest velocity, on any grid. The depth-averaged velocity does not have this problem. On the grids that
+resolve it, the model starts its breaking at a depth-averaged ratio of 0.34 to 0.36, the value this exact
+wave has at H/d near 0.6, where its B is 0.56. The exact wave reaches the value of FUNWAVE's breaking test,
+0.65, only at B near 0.82 (with the still-water depth in the square root).
+
+## What the runs can and cannot support
+
+- They cannot test whether B = 0.85 marks breaking. The label is the model's rule on the slope of the front,
+  B at that moment is set by the grid, and the surface velocity of the model is not reliable on steep crests.
+- They do give a surface whose velocity is known everywhere below the steep range (wave height up to about
+  half the depth), for irregular waves over measured profiles. That is a known-answer test for the network
+  on unsteady waves over a sloping bed, with the full surface and with lidar-like sampling.
+- Repeats are exact and cheap (one to two minutes a run on one core), so a few runs can be repeated with the
+  velocity and the profile terms written out, at any output rate and on finer grids.
 
 ## Running it
 
 ```bash
 python3 pinn/funwave_b.py /media/msnouri/Expansion/Ryan --sample 300 --jobs 4
 python3 pinn/plot_funwave_b.py ~/funwave_B exp2_tri_00152 exp2_tri_00256
+python3 pinn/summarise_funwave_b.py ~/funwave_B --grid-test docs/grid_test_trial152.csv
 ```
 
 The script reads one row of each NetCDF file and writes to `~/funwave_B` (never into the folder it reads):
-`funwave_b_waves.csv`, one row per followed crest, and `<set>_tri_#####_crests.npz`, one row per crest and
-output time (about 4 MB per run; `--no-samples` leaves these out). A run of 8,271 outputs by 645 columns takes
-7 to 15 s on one core. A second call skips the runs already in the table. Needs numpy, scipy and netCDF4.
+`funwave_b_runs.csv`, one row per run, `funwave_b_waves.csv`, one row per followed crest, and
+`<set>_tri_#####_crests.npz`, one row per crest and output time (about 4 MB per run; `--no-samples` leaves
+these out). A run of 8,271 outputs by 645 columns takes
+7 to 15 s on one core (10 to 101 s, median 21 s, for the 300 runs of the sample with four jobs on the external
+drive). A second call skips the runs already in the table. Needs numpy, scipy and netCDF4.
+
+`summarise_funwave_b.py` reads the two tables, prints the summary of the section "A sample of 300 runs",
+writes it to `funwave_b_summary.txt` and draws `fig_funwave_sample.pdf` and `.png` in the same folder. It
+needs numpy and scipy, and matplotlib for the figure (`--no-figure` leaves it out).
 
 Columns of the table: `breaks` (viscosity on the front at some output), `born_breaking` (within 1 s of the
 first sighting), `B_max` with its time, place, depth and wave height (up to the start for waves that break),
@@ -183,5 +313,7 @@ and 2 s before the start, and the run's Hs, Tp and DX.
   wide in several metres of water it is evaluated far outside its range, so the depth-averaged ratio is
   given as well.
 - The label is the model's rule, not an observation of breaking, and it moves with the grid.
+- The sample is 300 of 16,553 runs. Shares of runs are known to a few percent (154 of 300 is 51%, with a 95%
+  interval of 46 to 57%).
 - Crests within five cells of a dry cell or in less than 0.3 m of water are left out, so the swash is not
   covered.
