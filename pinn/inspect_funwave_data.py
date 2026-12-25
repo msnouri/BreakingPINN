@@ -289,6 +289,21 @@ def describe_hdf5(path, out):
     try:
         import h5py
     except ImportError:
+        try:                                              # NetCDF4 files are HDF5 files: the netCDF4 library reads them
+            import netCDF4
+            with netCDF4.Dataset(path, 'r') as ds:
+                out('        NetCDF4 file. Dimensions: ' + ', '.join(f'{k} = {len(v)}' for k, v in ds.dimensions.items()))
+                for name, v in list(ds.variables.items())[:80]:
+                    out(f"          {name}({', '.join(v.dimensions)})   shape {v.shape}   {v.dtype}")
+                for k in ds.ncattrs()[:20]:
+                    out(f'          attribute {k} = {str(ds.getncattr(k))[:80]}')
+                if ds.groups:
+                    out('          groups: ' + ', '.join(list(ds.groups)[:20]))
+            return
+        except ImportError:
+            pass
+        except Exception as err:
+            out(f'        not readable with netCDF4: {type(err).__name__}: {str(err)[:100]}')
         tool = shutil.which('h5ls')
         if tool:
             res = subprocess.run([tool, '-r', path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
